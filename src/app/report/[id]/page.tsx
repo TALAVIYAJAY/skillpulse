@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { CodeReplay } from "@/components/CodeReplay";
 import type { SessionRecord } from "@/lib/types";
 
@@ -60,12 +60,28 @@ export default function ReportPage() {
   }
 
   const tc = session.trust_card;
-  const badgeStyle =
-    tc.level_code === "strong"
-      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-      : tc.level_code === "followup"
-      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-      : "border-rose-500/40 bg-rose-500/15 text-rose-300";
+  const verdict = tc.verdict || (tc.total_score >= 70 && !tc.cheating_flagged ? "PASS" : "FAIL");
+  const isPass = verdict === "PASS";
+  const badgeStyle = isPass
+    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+    : "border-rose-500/40 bg-rose-500/15 text-rose-300";
+
+  const criteria = tc.criteria || [
+    {
+      name: `Minimum Score (>= ${tc.min_pass_score ?? 70}/100 & hidden tests)`,
+      passed: tc.total_score >= (tc.min_pass_score ?? 70) && session.hidden_passed > 0,
+      detail: `Score ${tc.total_score}/100 · Hidden ${session.hidden_passed}/${session.hidden_total}`,
+    },
+    {
+      name: "Integrity & Non-Cheating Check",
+      passed: !tc.cheating_flagged && (session.cues?.second_face_events ?? 0) === 0,
+      detail:
+        tc.integrity_review?.summary ||
+        (tc.cheating_flagged
+          ? "Integrity violation detected in camera/behavior logs."
+          : "No severe integrity violations detected."),
+    },
+  ];
 
   const irregularityLog = session.cues?.irregularity_log || [];
 
@@ -101,7 +117,51 @@ export default function ReportPage() {
         </header>
 
         {/* Hero Summary */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <section
+          className={`rounded-2xl border p-6 ${
+            isPass
+              ? "border-emerald-500/30 bg-slate-900/70"
+              : "border-rose-500/40 bg-slate-900/80"
+          }`}
+        >
+          {/* Prominent PASS / FAIL Verdict Banner */}
+          <div
+            className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+              isPass
+                ? "border-emerald-500/40 bg-emerald-500/10"
+                : "border-rose-500/40 bg-rose-500/10"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              {isPass ? (
+                <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="h-6 w-6 shrink-0 text-rose-400" />
+              )}
+              <div>
+                <div
+                  className={`text-sm font-extrabold tracking-wide ${
+                    isPass ? "text-emerald-300" : "text-rose-300"
+                  }`}
+                >
+                  FINAL VERDICT: {verdict}
+                  {tc.cheating_flagged ? " · INTEGRITY VIOLATION" : ""}
+                </div>
+                <p className="text-xs text-slate-300">
+                  {tc.verdict_reason ||
+                    (isPass
+                      ? "Passed both minimum score and non-cheating integrity criteria."
+                      : "Failed minimum score or integrity criteria.")}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-full border px-3 py-1 text-xs font-bold ${badgeStyle}`}
+            >
+              {verdict}
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -175,6 +235,34 @@ export default function ReportPage() {
                     style={{ width: `${Math.round((bar.val / bar.max) * 100)}%` }}
                   />
                 </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Pass / Fail Criteria Checklist */}
+          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            {criteria.map((c) => (
+              <div
+                key={c.name}
+                className={`rounded-xl border p-3.5 ${
+                  c.passed
+                    ? "border-emerald-500/30 bg-emerald-500/5"
+                    : "border-rose-500/35 bg-rose-500/10"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">{c.name}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      c.passed
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-rose-500/20 text-rose-300"
+                    }`}
+                  >
+                    {c.passed ? "PASS" : "FAIL"}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-300">{c.detail}</p>
               </div>
             ))}
           </div>

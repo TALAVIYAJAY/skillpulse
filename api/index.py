@@ -348,6 +348,12 @@ def finalize_session(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    integrity_review = gemini_client.assess_integrity(
+        problem_title=session["problem_title"],
+        code=session.get("code", ""),
+        cues=session.get("cues") or {},
+        qa_transcript=session.get("qa_transcript") or [],
+    )
     trust_card = scoring.compute_trust_card(
         public_passed=session.get("public_passed", 0),
         public_total=session.get("public_total", 0),
@@ -356,6 +362,7 @@ def finalize_session(session_id: str):
         cues=session.get("cues") or {},
         concept_checks=session.get("concept_checks") or [],
         submitted_code=session.get("code", ""),
+        integrity_review=integrity_review,
     )
     session["trust_card"] = trust_card
     db.save_session(session)

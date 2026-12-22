@@ -105,6 +105,22 @@ export interface QAEntry {
 }
 
 export interface TrustCard {
+  verdict?: "PASS" | "FAIL" | string;
+  verdict_reason?: string;
+  min_pass_score?: number;
+  cheating_flagged?: boolean;
+  criteria?: Array<{
+    name: string;
+    passed: boolean;
+    detail: string;
+  }>;
+  integrity_review?: {
+    source: string;
+    model?: string;
+    cheating_detected: boolean;
+    risk: "low" | "moderate" | "high" | string;
+    summary: string;
+  };
   total_score: number;
   level: "Strong Evidence" | "Follow-Up Recommended" | "Needs Review" | string;
   level_code: "strong" | "followup" | "review" | string;

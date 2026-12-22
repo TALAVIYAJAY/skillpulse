@@ -365,6 +365,116 @@ def transcribe_audio_base64(audio_base64: str, mime_type: str = "audio/webm") ->
     return {"ok": False, "error": "Transcription unavailable right now."}
 
 
+def assess_integrity(
+    problem_title: str,
+    code: str,
+    cues: Dict[str, Any],
+    qa_transcript: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Ask Gemini Flash to review camera irregularity logs + cues + defense answers for cheating risk."""
+    tab_switches = int(cues.get("tab_switches", 0) or 0)
+    paste_bursts = int(cues.get("large_paste_count", 0) or 0)
+    offscreen_sec = float(cues.get("offscreen_gaze_sec", 0) or 0)
+    second_face = int(cues.get("second_face_events", 0) or 0)
+    irreg_log = cues.get("irregularity_log") or []
+
+    # Deterministic hard fallback first (also protects against free-tier quota limits).
+    hard_flags: List[str] = []
+    if second_face >= 1:
+        hard_flags.append(f"second face detected in frame ({second_face}x)")
+    if paste_bursts >= 2:
+        hard_flags.append(f"repeated large pastes ({paste_bursts}x)")
+    if tab_switches >= 3:
+        hard_flags.append(f"multiple tab switches ({tab_switches}x)")
+    if offscreen_sec >= 20.0:
+        hard_flags.append(f"prolonged off-screen gaze ({offscreen_sec:.1f}s)")
+
+    if hard_flags:
+        return {
+            "source": "rule+ai",
+            "cheating_detected": True,
+            "risk": "high",
+            "summary": "Integrity gate failed: " + ", ".join(hard_flags) + ".",
+        }
+
+    api_key = _get_api_key()
+    if not api_key:
+        risk = "moderate" if (paste_bursts == 1 or tab_switches >= 1 or offscreen_sec >= 8) else "low"
+        return {
+            "source": "deterministic-fallback",
+            "cheating_detected": False,
+            "risk": risk,
+            "summary": (
+                "No severe integrity violations detected in local camera logs."
+                if risk == "low"
+                else "Minor attention/paste cues noted; no conclusive cheating pattern."
+            ),
+        }
+
+    qa_summary = "\n".join(
+        f"- {q.get('concept')}: status={q.get('status')}, score={q.get('score')}, answer={str(q.get('answer',''))[:140]}"
+        for q in (qa_transcript or [])
+    ) or "No answers yet."
+
+    irreg_text = "\n".join(f"- {e}" for e in irreg_log[:12]) if irreg_log else "None recorded."
+
+    prompt = f"""You are an assessment integrity reviewer.
+Analyze these local camera irregularity logs (zero video stored), numeric behavior cues, and defense answers for signs of cheating (e.g., copying from another screen/AI or having off-screen help).
+
+Problem: {problem_title}
+Numeric cues:
+- Large paste bursts: {paste_bursts} (max {cues.get('max_paste_chars', 0)} chars)
+- Tab switches: {tab_switches}
+- Off-screen gaze seconds: {offscreen_sec:.1f}s
+- Head turn spikes: {cues.get('head_turn_spikes', 0)}
+- Second face events: {second_face}
+
+Local Camera Irregularity Log:
+{irreg_text}
+
+Candidate Defense Answers:
+{qa_summary}
+
+Submitted Code Length: {len(code or '')} chars
+
+Return ONLY valid JSON:
+{{
+  "risk": "low" | "moderate" | "high",
+  "cheating_detected": true | false,
+  "summary": "1 concise, factual sentence explaining the integrity finding"
+}}
+Only set cheating_detected=true if risk is "high" (clear strong pattern of external assistance or copying despite poor understanding)."""
+
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        for model in TEXT_MODELS:
+            try:
+                resp = client.models.generate_content(model=model, contents=prompt)
+                parsed = _extract_json(getattr(resp, "text", "") or "")
+                if parsed and parsed.get("risk") in ("low", "moderate", "high"):
+                    high = parsed["risk"] == "high" or bool(parsed.get("cheating_detected", False))
+                    return {
+                        "source": "gemini",
+                        "model": model,
+                        "cheating_detected": high,
+                        "risk": "high" if high else parsed["risk"],
+                        "summary": str(parsed.get("summary", "")).strip() or "Integrity log reviewed by AI.",
+                    }
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    return {
+        "source": "deterministic-fallback",
+        "cheating_detected": False,
+        "risk": "low",
+        "summary": "No severe integrity violations detected in local camera logs.",
+    }
+
+
 def synthesize_tts_base64(text: str) -> Dict[str, Any]:
     """Generate natural studio-quality speech using Gemini TTS ('Kore') wrapped as playable WAV."""
     api_key = _get_api_key()

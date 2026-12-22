@@ -1,29 +1,30 @@
-"""Neutral, evidence-first scoring engine for SkillPulse Trust Cards.
+"""Neutral, evidence-first scoring engine with explicit PASS / FAIL verdict gate.
 
-Fixes trivial/empty submission inflation:
-- 'unverified' concept answers receive 0 pts (no floor bonus).
-- Empty, stub ('{}'), or zero-hidden-pass submissions cap session integrity signals at 0.
-- Never labels a person as a 'cheater' or 'fake'.
+Pass requires BOTH criteria:
+1. Minimum score >= 70/100 AND at least 1 hidden test passed (and non-trivial code).
+2. Integrity / non-cheating check passed (hard camera/behavior triggers + Gemini AI log review).
+
+Even a 100/100 technical score produces verdict = "FAIL" if cheating is flagged!
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+MIN_PASS_SCORE = 70
 
 
 def _is_trivial_code(code: str) -> bool:
     """Return True if submitted body contains no real algorithmic logic."""
     if not code:
         return True
-    # Strip comments and whitespace
     cleaned = re.sub(r"//.*", "", code)
     cleaned = re.sub(r"#.*", "", cleaned)
     cleaned = re.sub(r"/\*[\s\S]*?\*/", "", cleaned)
     cleaned = re.sub(r"\s+", "", cleaned)
     if len(cleaned) < 28:
         return True
-    # Detect bare empty stubs like function foo(){return [];} or pass/{}
     stripped_alnum = re.sub(r"[^a-zA-Z0-9]", "", cleaned)
     if stripped_alnum in ("", "pass", "return", "returnTrue", "returnFalse", "returnNone", "returnnull"):
         return True
@@ -38,17 +39,15 @@ def compute_trust_card(
     cues: Dict[str, Any],
     concept_checks: List[Dict[str, Any]],
     submitted_code: str = "",
+    integrity_review: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Compute a 0-100 Confidence & Mastery score with explainable reasons."""
+    """Compute a 0-100 score + hard PASS/FAIL verdict based on score AND integrity."""
     trivial_code = _is_trivial_code(submitted_code) if submitted_code != "" else False
 
     # 1. Code correctness (35 pts)
     pub_ratio = (public_passed / public_total) if public_total > 0 else 0.0
     hid_ratio = (hidden_passed / hidden_total) if hidden_total > 0 else 0.0
-    if trivial_code:
-        correctness_score = 0
-    else:
-        correctness_score = round((pub_ratio * 10) + (hid_ratio * 25))
+    correctness_score = 0 if trivial_code else round((pub_ratio * 10) + (hid_ratio * 25))
 
     # 2. Concept defense mastery (45 pts) — unverified strictly earns 0 pts.
     status_points = {
@@ -65,7 +64,7 @@ def compute_trust_card(
         avg_mastery = 0.0
     defense_score = round(avg_mastery * 45)
 
-    # 3. Session integrity signals (20 pts) — ONLY awarded when meaningful work passed tests.
+    # 3. Session integrity signals (20 pts)
     tab_switches = int(cues.get("tab_switches", 0) or 0)
     paste_bursts = int(cues.get("large_paste_count", 0) or 0)
     max_paste_chars = int(cues.get("max_paste_chars", 0) or 0)
@@ -86,19 +85,60 @@ def compute_trust_card(
 
     total_score = max(0, min(100, correctness_score + defense_score + integrity_score))
 
-    # Neutral recommendation status
-    if total_score >= 78 and defense_score >= 30 and second_face_events == 0 and hidden_passed > 0:
-        level = "Strong Evidence"
+    # Hard non-cheating / integrity triggers
+    hard_flags: List[str] = []
+    if second_face_events >= 1:
+        hard_flags.append(f"Second face detected ({second_face_events}x)")
+    if paste_bursts >= 2:
+        hard_flags.append(f"Repeated large pastes ({paste_bursts}x)")
+    if tab_switches >= 3:
+        hard_flags.append(f"Excessive tab switches ({tab_switches}x)")
+    if offscreen_sec >= 20.0:
+        hard_flags.append(f"Prolonged off-screen gaze ({offscreen_sec:.1f}s)")
+
+    ai_flagged = bool((integrity_review or {}).get("cheating_detected", False))
+    cheating_flagged = bool(hard_flags) or ai_flagged
+    score_passed = (total_score >= MIN_PASS_SCORE) and (not trivial_code) and (hidden_passed > 0)
+    integrity_passed = not cheating_flagged
+
+    # Final hard PASS / FAIL verdict
+    if score_passed and integrity_passed:
+        verdict = "PASS"
+        verdict_reason = f"Met minimum score ({total_score}/{MIN_PASS_SCORE}+) and passed integrity review."
+        level = "Pass · Strong Evidence"
         level_code = "strong"
-    elif total_score >= 55 and hidden_passed > 0:
-        level = "Follow-Up Recommended"
-        level_code = "followup"
-    elif total_score < 20:
-        level = "Insufficient Evidence"
+    elif cheating_flagged:
+        verdict = "FAIL"
+        flag_text = ", ".join(hard_flags) if hard_flags else (integrity_review or {}).get("summary", "High cheating risk flagged by AI")
+        verdict_reason = (
+            f"Integrity check failed ({flag_text}). Automatic FAIL even with score {total_score}/100."
+        )
+        level = "Fail · Integrity Violation"
         level_code = "review"
     else:
-        level = "Needs Review"
+        verdict = "FAIL"
+        verdict_reason = (
+            f"Did not meet minimum passing criteria (score {total_score}/{MIN_PASS_SCORE} required, {hidden_passed}/{hidden_total} hidden tests passed)."
+        )
+        level = "Insufficient Evidence" if total_score < 20 else "Fail · Below Threshold"
         level_code = "review"
+
+    ai_summary = (integrity_review or {}).get("summary") or (
+        "Flagged: " + ", ".join(hard_flags) if hard_flags else "No severe integrity flags detected."
+    )
+
+    criteria = [
+        {
+            "name": f"Minimum Score (>= {MIN_PASS_SCORE}/100 & hidden tests)",
+            "passed": score_passed,
+            "detail": f"Score {total_score}/100 · Hidden {hidden_passed}/{hidden_total}",
+        },
+        {
+            "name": "Integrity & Non-Cheating Check",
+            "passed": integrity_passed,
+            "detail": ai_summary,
+        },
+    ]
 
     reasons: List[str] = []
     if trivial_code:
@@ -118,7 +158,9 @@ def compute_trust_card(
             + (f", {clarity_count} partially clarified." if clarity_count else ".")
         )
 
-    if not trivial_code and hidden_passed > 0:
+    if cheating_flagged:
+        reasons.append(verdict_reason)
+    elif not trivial_code and hidden_passed > 0:
         if paste_bursts > 0:
             reasons.append(
                 f"Observed {paste_bursts} large paste event(s) (largest: {max_paste_chars} chars) — prompted targeted walkthrough."
@@ -131,12 +173,19 @@ def compute_trust_card(
             f"Attention cues recorded {tab_switches} tab switch(es) and {offscreen_sec:.1f}s off-screen gaze (no video stored)."
         )
 
-    if second_face_events > 0:
-        reasons.append(
-            f"Local detector noted {second_face_events} frame(s) with more than one face — ask candidate about environment."
-        )
-
     return {
+        "verdict": verdict,
+        "verdict_reason": verdict_reason,
+        "min_pass_score": MIN_PASS_SCORE,
+        "cheating_flagged": cheating_flagged,
+        "criteria": criteria,
+        "integrity_review": integrity_review
+        or {
+            "source": "rule",
+            "cheating_detected": cheating_flagged,
+            "risk": "high" if cheating_flagged else "low",
+            "summary": ai_summary,
+        },
         "total_score": total_score,
         "level": level,
         "level_code": level_code,

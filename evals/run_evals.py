@@ -115,8 +115,28 @@ def main() -> int:
         ],
         submitted_code="function runTtlCache(ops){const s=new Map();const r=[];for(const o of ops){if(o.type==='set')s.set(o.key,o.value);}return r;}",
     )
-    check("Bulk-paste superficial -> Follow-Up Recommended", bulk_paste["level_code"] == "followup", str(bulk_paste))
+    check("Bulk-paste superficial -> FAIL below threshold", bulk_paste["verdict"] == "FAIL", str(bulk_paste))
     check("Honest score > Bulk-paste score by >= 25 pts", honest["total_score"] - bulk_paste["total_score"] >= 25)
+
+    cheating_perfect = scoring.compute_trust_card(
+        public_passed=3,
+        public_total=3,
+        hidden_passed=3,
+        hidden_total=3,
+        cues={"tab_switches": 0, "large_paste_count": 0, "offscreen_gaze_sec": 0, "second_face_events": 1},
+        concept_checks=[
+            {"concept": "Core Logic", "status": "verified"},
+            {"concept": "Time & Space Complexity", "status": "verified"},
+            {"concept": "Edge Cases", "status": "verified"},
+            {"concept": "Authenticity Check", "status": "verified"},
+        ],
+        submitted_code="function twoSum(nums,t){const m=new Map();for(let i=0;i<nums.length;i++){if(m.has(t-nums[i]))return[m.get(t-nums[i]),i];m.set(nums[i],i);}return[];}",
+    )
+    check(
+        "Perfect score + 2nd face detected -> HARD FAIL verdict",
+        cheating_perfect["verdict"] == "FAIL" and cheating_perfect["cheating_flagged"] is True,
+        str(cheating_perfect),
+    )
 
     # Neutral language invariant
     all_reasons = " ".join(empty_submission["reasons"] + honest["reasons"] + bulk_paste["reasons"]).lower()
