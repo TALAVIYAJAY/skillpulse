@@ -1,7 +1,7 @@
 """3 classic interview coding problems with clean original wording:
 - Two Sum (Easy — Hash Map)
-- Valid Parentheses (Easy — Stack)
-- Merge Intervals (Medium — Sorting + Greedy)
+- Best Time to Buy and Sell Stock (Easy — Greedy / One-Pass)
+- Longest Substring Without Repeating Characters (Medium — Sliding Window)
 
 Each problem includes:
 - Locked uneditable function signatures per language (JS, TS, Python 3)
@@ -91,36 +91,34 @@ PROBLEMS: List[Dict[str, Any]] = [
         ],
     },
     {
-        "id": "valid-parentheses",
-        "title": "Valid Parentheses",
-        "track": "Stack",
+        "id": "buy-sell-stock",
+        "title": "Best Time to Buy and Sell Stock",
+        "track": "Greedy / One-Pass",
         "difficulty": "Easy",
         "estimated_minutes": 5,
-        "function_name": "isValid",
-        "python_function_name": "is_valid",
+        "function_name": "maxProfit",
+        "python_function_name": "max_profit",
         "description": (
-            "Given a string `s` containing only the characters `'('`, `')'`, `'{'`, `'}'`, `'['`, and `']'`, "
-            "determine whether the input string is valid.\n\n"
-            "A string is valid if:\n"
-            "1. Open brackets are closed by the same type of bracket.\n"
-            "2. Open brackets are closed in the correct nesting order.\n"
-            "3. Every closing bracket has a corresponding opening bracket.\n\n"
+            "Given an array `prices` where `prices[i]` is the price of a stock on day `i`, "
+            "maximize your profit by choosing a single day to buy one stock and a **different later day** "
+            "to sell that stock.\n\n"
+            "Return the maximum profit achievable. If no profit is possible, return `0`.\n\n"
             "Example 1:\n"
-            "  Input: s = '()[]{}'\n"
-            "  Output: true\n\n"
+            "  Input: prices = [7, 1, 5, 3, 6, 4]\n"
+            "  Output: 5  (buy at 1, sell at 6)\n\n"
             "Example 2:\n"
-            "  Input: s = '([)]'\n"
-            "  Output: false"
+            "  Input: prices = [7, 6, 4, 3, 1]\n"
+            "  Output: 0"
         ),
         "constraints": [
-            "0 <= s.length <= 10,000",
-            "Empty string '' is valid (return true)",
-            "Target O(n) time using a stack",
+            "0 <= prices.length <= 10,000",
+            "You must buy before you sell",
+            "Target O(n) time and O(1) extra space",
         ],
         "locked_headers": {
-            "javascript": "function isValid(s) {",
-            "typescript": "function isValid(s: string): boolean {",
-            "python": "def is_valid(s):",
+            "javascript": "function maxProfit(prices) {",
+            "typescript": "function maxProfit(prices: number[]): number {",
+            "python": "def max_profit(prices):",
         },
         "locked_footers": {
             "javascript": "}",
@@ -128,37 +126,31 @@ PROBLEMS: List[Dict[str, Any]] = [
             "python": "",
         },
         "editable_starters": {
-            "javascript": "  // Write your code below (return true if brackets are valid, else false)\n  ",
-            "typescript": "  // Write your code below (return true if brackets are valid, else false)\n  ",
-            "python": "    # Write your code below (return True if brackets are valid, else False)\n    ",
+            "javascript": "  // Write your code below (return maximum achievable profit)\n  ",
+            "typescript": "  // Write your code below (return maximum achievable profit)\n  ",
+            "python": "    # Write your code below (return maximum achievable profit)\n    ",
         },
-        "reference_solution": """def is_valid(s):
-    stack = []
-    pairs = {")": "(", "}": "{", "]": "["}
-    for ch in s:
-        if ch in pairs:
-            if not stack or stack.pop() != pairs[ch]:
-                return False
-        else:
-            stack.append(ch)
-    return len(stack) == 0
-# Time: O(n); Space: O(n) worst-case when all characters are opening brackets.
-# Key edge cases: leading closing bracket (empty stack check) and leftover unclosed openers at end.""",
+        "reference_solution": """def max_profit(prices):
+    min_price = float("inf")
+    best = 0
+    for price in prices:
+        if price < min_price:
+            min_price = price
+        elif price - min_price > best:
+            best = price - min_price
+    return best
+# Time: O(n) single pass; Space: O(1).
+# Tracks the lowest price seen so far and compares each day's potential sell profit against best.""",
         "public_tests": [
             {
-                "name": "Example 1: ()[]{}",
-                "args": ["()[]{}"],
-                "expected": True,
+                "name": "Example 1: [7, 1, 5, 3, 6, 4]",
+                "args": [[7, 1, 5, 3, 6, 4]],
+                "expected": 5,
             },
             {
-                "name": "Example 2: ([)]",
-                "args": ["([)]"],
-                "expected": False,
-            },
-            {
-                "name": "Nested: {[]}",
-                "args": ["{[]}"],
-                "expected": True,
+                "name": "Example 2: decreasing prices",
+                "args": [[7, 6, 4, 3, 1]],
+                "expected": 0,
             },
         ],
         "concepts": [
@@ -169,33 +161,35 @@ PROBLEMS: List[Dict[str, Any]] = [
         ],
     },
     {
-        "id": "merge-intervals",
-        "title": "Merge Intervals",
-        "track": "Sorting & Intervals",
+        "id": "longest-substring",
+        "title": "Longest Substring Without Repeating Characters",
+        "track": "Sliding Window",
         "difficulty": "Medium",
         "estimated_minutes": 6,
-        "function_name": "merge",
-        "python_function_name": "merge",
+        "function_name": "lengthOfLongestSubstring",
+        "python_function_name": "length_of_longest_substring",
         "description": (
-            "Given an array of `intervals` where `intervals[i] = [start, end]`, "
-            "merge all overlapping or touching intervals and return an array of the "
-            "non-overlapping intervals sorted by start time.\n\n"
+            "Given a string `s`, return the **length** of the longest contiguous substring "
+            "that contains no duplicate characters.\n\n"
             "Example 1:\n"
-            "  Input: intervals = [[1, 3], [2, 6], [8, 10], [15, 18]]\n"
-            "  Output: [[1, 6], [8, 10], [15, 18]]\n\n"
+            "  Input: s = 'abcabcbb'\n"
+            "  Output: 3  ('abc')\n\n"
             "Example 2:\n"
-            "  Input: intervals = [[1, 4], [4, 5]]\n"
-            "  Output: [[1, 5]]"
+            "  Input: s = 'bbbbb'\n"
+            "  Output: 1  ('b')\n\n"
+            "Example 3:\n"
+            "  Input: s = 'pwwkew'\n"
+            "  Output: 3  ('wke')"
         ),
         "constraints": [
-            "0 <= intervals.length <= 5,000",
-            "Input intervals may be unsorted",
-            "Do not mutate the input array",
+            "0 <= s.length <= 10,000",
+            "Empty string '' returns 0",
+            "Target O(n) time using a sliding window and last-seen index map",
         ],
         "locked_headers": {
-            "javascript": "function merge(intervals) {",
-            "typescript": "function merge(intervals: number[][]): number[][] {",
-            "python": "def merge(intervals):",
+            "javascript": "function lengthOfLongestSubstring(s) {",
+            "typescript": "function lengthOfLongestSubstring(s: string): number {",
+            "python": "def length_of_longest_substring(s):",
         },
         "locked_footers": {
             "javascript": "}",
@@ -203,33 +197,37 @@ PROBLEMS: List[Dict[str, Any]] = [
             "python": "",
         },
         "editable_starters": {
-            "javascript": "  // Write your code below (return merged non-overlapping intervals)\n  ",
-            "typescript": "  // Write your code below (return merged non-overlapping intervals)\n  ",
-            "python": "    # Write your code below (return merged non-overlapping intervals)\n    ",
+            "javascript": "  // Write your code below (return length of longest unique substring)\n  ",
+            "typescript": "  // Write your code below (return length of longest unique substring)\n  ",
+            "python": "    # Write your code below (return length of longest unique substring)\n    ",
         },
-        "reference_solution": """def merge(intervals):
-    if not intervals:
-        return []
-    ordered = sorted([list(iv) for iv in intervals], key=lambda x: (x[0], x[1]))
-    merged = [ordered[0]]
-    for start, end in ordered[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    return merged
-# Time: O(n log n) due to sorting; Space: O(n) for the merged output list.
-# Uses max() so a fully contained interval like [2, 3] inside [1, 10] never shrinks the end bound.""",
+        "reference_solution": """def length_of_longest_substring(s):
+    last_seen = {}
+    left = 0
+    best = 0
+    for right, ch in enumerate(s):
+        if ch in last_seen and last_seen[ch] >= left:
+            left = last_seen[ch] + 1
+        last_seen[ch] = right
+        best = max(best, right - left + 1)
+    return best
+# Time: O(n); Space: O(min(n, alphabet)).
+# Crucial check: last_seen[ch] >= left prevents moving the left pointer backwards on stale duplicates (e.g., 'abba').""",
         "public_tests": [
             {
-                "name": "Example 1: overlapping intervals",
-                "args": [[[1, 3], [2, 6], [8, 10], [15, 18]]],
-                "expected": [[1, 6], [8, 10], [15, 18]],
+                "name": "Example 1: abcabcbb",
+                "args": ["abcabcbb"],
+                "expected": 3,
             },
             {
-                "name": "Example 2: touching intervals",
-                "args": [[[1, 4], [4, 5]]],
-                "expected": [[1, 5]],
+                "name": "Example 2: bbbbb",
+                "args": ["bbbbb"],
+                "expected": 1,
+            },
+            {
+                "name": "Example 3: pwwkew",
+                "args": ["pwwkew"],
+                "expected": 3,
             },
         ],
         "concepts": [
@@ -254,36 +252,33 @@ def _solve_two_sum(nums: List[int], target: int) -> List[int]:
     return []
 
 
-def _solve_valid_parens(s: str) -> bool:
-    stack: List[str] = []
-    pairs = {")": "(", "}": "{", "]": "["}
-    for ch in s:
-        if ch in pairs:
-            if not stack or stack.pop() != pairs[ch]:
-                return False
-        else:
-            stack.append(ch)
-    return len(stack) == 0
+def _solve_max_profit(prices: List[int]) -> int:
+    min_price = float("inf")
+    best = 0
+    for price in prices:
+        if price < min_price:
+            min_price = price
+        elif price - min_price > best:
+            best = int(price - min_price)
+    return best
 
 
-def _solve_merge(intervals: List[List[int]]) -> List[List[int]]:
-    if not intervals:
-        return []
-    ordered = sorted([list(iv) for iv in intervals], key=lambda x: (x[0], x[1]))
-    merged: List[List[int]] = [ordered[0]]
-    for start, end in ordered[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    return merged
+def _solve_longest_substring(s: str) -> int:
+    last_seen: Dict[str, int] = {}
+    left = 0
+    best = 0
+    for right, ch in enumerate(s):
+        if ch in last_seen and last_seen[ch] >= left:
+            left = last_seen[ch] + 1
+        last_seen[ch] = right
+        best = max(best, right - left + 1)
+    return best
 
 
 def generate_hidden_tests(problem_id: str, seed: Optional[int] = None) -> List[Dict[str, Any]]:
     """Generate fresh randomized hidden edge-case tests for every session."""
     rng = random.Random(seed)
     if problem_id == "two-sum":
-        # Build a guaranteed unique-solution random array using distinct base values
         vals = rng.sample(range(-20, 40), 7)
         i, j = sorted(rng.sample(range(len(vals)), 2))
         target = vals[i] + vals[j]
@@ -292,28 +287,27 @@ def generate_hidden_tests(problem_id: str, seed: Optional[int] = None) -> List[D
             ("Hidden: zero pair", [[0, 4, 3, 0], 0]),
             ("Hidden: randomized array", [vals, target]),
         ]
-        # Note: for randomized array, verify uniqueness by solving deterministically.
         return [{"name": n, "args": a, "expected": _solve_two_sum(*a)} for n, a in cases]
 
-    if problem_id == "valid-parentheses":
-        valid_nested = rng.choice(["({[]})", "[({})()]", "{{([])}}"])
-        invalid_str = rng.choice(["]", "(((", "{[}]", "({[}])"])
+    if problem_id == "buy-sell-stock":
+        rand_prices = [rng.randint(1, 30) for _ in range(8)]
         cases = [
-            ("Hidden: empty string", [""]),
-            ("Hidden: closing bracket first", [invalid_str]),
-            ("Hidden: randomized deep nesting", [valid_nested]),
-            ("Hidden: unclosed opening bracket", ["(()"]),
+            ("Hidden: empty input", [[]]),
+            ("Hidden: single day", [[10]]),
+            ("Hidden: profit after late dip", [[5, 8, 1, 10, 2]]),
+            ("Hidden: randomized price series", [rand_prices]),
         ]
-        return [{"name": n, "args": a, "expected": _solve_valid_parens(*a)} for n, a in cases]
+        return [{"name": n, "args": a, "expected": _solve_max_profit(*a)} for n, a in cases]
 
-    starts = [rng.randint(0, 14) for _ in range(5)]
-    rand_ivs = [[s, s + rng.randint(1, 5)] for s in starts]
+    alphabet = "abcdef"
+    rand_str = "".join(rng.choice(alphabet) for _ in range(12))
     cases = [
-        ("Hidden: empty input", [[]]),
-        ("Hidden: fully nested interval", [[[1, 10], [2, 3], [4, 7]]]),
-        ("Hidden: unsorted randomized schedule", [rand_ivs]),
+        ("Hidden: empty string", [""]),
+        ("Hidden: stale duplicate ('abba')", ["abba"]),
+        ("Hidden: all unique chars", ["abcdef"]),
+        ("Hidden: randomized string", [rand_str]),
     ]
-    return [{"name": n, "args": a, "expected": _solve_merge(*a)} for n, a in cases]
+    return [{"name": n, "args": a, "expected": _solve_longest_substring(*a)} for n, a in cases]
 
 
 def pick_random_problem(exclude_ids: Optional[List[str]] = None) -> Dict[str, Any]:
