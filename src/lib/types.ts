@@ -35,6 +35,9 @@ export interface ProblemPayload {
   description: string;
   constraints: string[];
   starter_code: string;
+  locked_headers?: Record<SupportedLanguage, string>;
+  locked_footers?: Record<SupportedLanguage, string>;
+  editable_starters?: Record<SupportedLanguage, string>;
   starter_codes?: Record<SupportedLanguage, string>;
   public_tests: TestCase[];
   hidden_tests: TestCase[];
@@ -51,6 +54,7 @@ export interface AttentionCues {
   head_turn_spikes: number;
   camera_enabled: boolean;
   duration_sec: number;
+  irregularity_log?: string[];
 }
 
 export interface TimelineEvent {

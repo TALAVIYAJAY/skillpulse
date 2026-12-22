@@ -3,15 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import {
-  ArrowLeft,
-  CheckCircle2,
-  Copy,
-  Download,
-  Loader2,
-  ShieldCheck,
-  Terminal,
-} from "lucide-react";
+import { ArrowLeft, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { CodeReplay } from "@/components/CodeReplay";
 import type { SessionRecord } from "@/lib/types";
 
@@ -21,7 +13,6 @@ export default function ReportPage() {
   const [session, setSession] = useState<SessionRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string>("");
 
   useEffect(() => {
     if (!sessionId) return;
@@ -44,12 +35,6 @@ export default function ReportPage() {
       active = false;
     };
   }, [sessionId]);
-
-  const copyText = (value: string, label: string) => {
-    navigator.clipboard?.writeText(value).catch(() => undefined);
-    setCopied(label);
-    setTimeout(() => setCopied(""), 1800);
-  };
 
   if (loading) {
     return (
@@ -82,10 +67,7 @@ export default function ReportPage() {
       ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
       : "border-rose-500/40 bg-rose-500/15 text-rose-300";
 
-  const origin =
-    typeof window !== "undefined" ? window.location.origin : "https://your-app.vercel.app";
-  const shareUrl = `${origin}/report/${session.id}`;
-  const curlCmd = `curl -s ${origin}/api/py/sessions/${session.id}/export`;
+  const irregularityLog = session.cues?.irregularity_log || [];
 
   return (
     <main className="min-h-screen bg-[#090d16] px-4 py-8 sm:px-6">
@@ -110,24 +92,12 @@ export default function ReportPage() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => copyText(shareUrl, "link")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              {copied === "link" ? "Link Copied!" : "Share Link"}
-            </button>
-            <a
-              href={`/api/py/sessions/${session.id}/export`}
-              download={`skillpulse-${session.id}.json`}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              <Download className="h-3.5 w-3.5" />
-              ATS JSON
-            </a>
-          </div>
+          <Link
+            href="/assess"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+          >
+            Start New Assessment
+          </Link>
         </header>
 
         {/* Hero Summary */}
@@ -135,20 +105,23 @@ export default function ReportPage() {
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${badgeStyle}`}>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${badgeStyle}`}
+                >
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {tc.level}
                 </span>
                 <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
-                  {session.track}
+                  {session.track} · {session.language}
                 </span>
               </div>
               <h1 className="text-2xl font-bold text-white">
                 {session.candidate_label}
               </h1>
               <p className="mt-1 text-sm text-slate-400">
-                Challenge: <span className="text-slate-200">{session.problem_title}</span>{" "}
-                · Public {session.public_passed}/{session.public_total} · Hidden{" "}
+                Challenge:{" "}
+                <span className="text-slate-200">{session.problem_title}</span> ·
+                Public {session.public_passed}/{session.public_total} · Hidden{" "}
                 {session.hidden_passed}/{session.hidden_total}
               </p>
             </div>
@@ -209,7 +182,7 @@ export default function ReportPage() {
           {/* Neutral Plain-English Reasons */}
           <div className="mt-6 rounded-xl border border-slate-800/80 bg-slate-950/50 p-4">
             <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Evidence &amp; Context (Candidate sees the exact same report)
+              Evidence &amp; Context
             </h2>
             <ul className="space-y-1.5 text-sm text-slate-200">
               {tc.reasons.map((r, idx) => (
@@ -232,10 +205,7 @@ export default function ReportPage() {
               val: `${Number(session.cues.offscreen_gaze_sec ?? 0).toFixed(1)}s`,
             },
             { label: "2+ Face Events", val: session.cues.second_face_events ?? 0 },
-            {
-              label: "Duration",
-              val: `${session.cues.duration_sec ?? 0}s`,
-            },
+            { label: "Duration", val: `${session.cues.duration_sec ?? 0}s` },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -246,6 +216,19 @@ export default function ReportPage() {
             </div>
           ))}
         </section>
+
+        {irregularityLog.length > 0 && (
+          <section className="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-5">
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-300">
+              Live Irregularity Events (Zero Video Stored)
+            </h2>
+            <ul className="space-y-1 font-mono text-xs text-amber-200">
+              {irregularityLog.map((entry, idx) => (
+                <li key={idx}>{entry}</li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {/* Interactive Code Replay */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
@@ -291,26 +274,6 @@ export default function ReportPage() {
               ))}
             </div>
           )}
-        </section>
-
-        {/* ATS curl snippet */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Terminal className="h-4 w-4 text-sky-400" />
-              ATS / Recruiter API Export (zero biometric data)
-            </div>
-            <button
-              type="button"
-              onClick={() => copyText(curlCmd, "curl")}
-              className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-            >
-              {copied === "curl" ? "Copied!" : "Copy curl"}
-            </button>
-          </div>
-          <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-sky-300">
-            {curlCmd}
-          </pre>
         </section>
       </div>
     </main>

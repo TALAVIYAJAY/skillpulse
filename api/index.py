@@ -74,6 +74,11 @@ class TtsRequest(BaseModel):
     text: str
 
 
+class SttRequest(BaseModel):
+    audio_base64: str
+    mime_type: str = "audio/webm"
+
+
 def _require_user(authorization: Optional[str]) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Please sign in to start an assessment.")
@@ -225,6 +230,7 @@ def submit_session(
         hidden_total=req.hidden_total,
         cues=req.cues,
         concept_checks=concept_checks,
+        submitted_code=req.code,
     )
 
     # Cap timeline snapshots to keep storage lightweight (~5-15 KB max).
@@ -275,11 +281,13 @@ def answer_question(session_id: str, req: AnswerRequest):
     if not target_q:
         raise HTTPException(status_code=404, detail="Question not found")
 
+    prob = problems.PROBLEM_MAP.get(session["problem_id"], {})
     evaluation = gemini_client.evaluate_defense_answer(
         problem_title=session["problem_title"],
         code=session["code"],
         question=target_q,
         answer=req.answer,
+        reference_solution=prob.get("reference_solution", ""),
     )
 
     concept_name = target_q.get("concept", "Core Logic")
@@ -318,6 +326,7 @@ def answer_question(session_id: str, req: AnswerRequest):
         hidden_total=session.get("hidden_total", 0),
         cues=session.get("cues") or {},
         concept_checks=concept_checks,
+        submitted_code=session.get("code", ""),
     )
 
     session["qa_transcript"] = qa_list
@@ -346,6 +355,7 @@ def finalize_session(session_id: str):
         hidden_total=session.get("hidden_total", 0),
         cues=session.get("cues") or {},
         concept_checks=session.get("concept_checks") or [],
+        submitted_code=session.get("code", ""),
     )
     session["trust_card"] = trust_card
     db.save_session(session)
@@ -355,6 +365,11 @@ def finalize_session(session_id: str):
 @app.post("/api/py/tts")
 def text_to_speech(req: TtsRequest):
     return gemini_client.synthesize_tts_base64(req.text)
+
+
+@app.post("/api/py/stt")
+def speech_to_text(req: SttRequest):
+    return gemini_client.transcribe_audio_base64(req.audio_base64, req.mime_type)
 
 
 @app.get("/api/py/sessions")

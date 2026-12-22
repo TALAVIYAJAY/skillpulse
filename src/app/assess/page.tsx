@@ -86,7 +86,9 @@ export default function AssessPage() {
     head_turn_spikes: 0,
     camera_enabled: false,
     duration_sec: 0,
+    irregularity_log: [],
   });
+  const [irregularityLog, setIrregularityLog] = useState<string[]>([]);
   const timelineRef = useRef<TimelineEvent[]>([]);
   const lastSnapshotCodeRef = useRef<string>("");
   const startMsRef = useRef<number>(Date.now());
@@ -104,18 +106,43 @@ export default function AssessPage() {
   const [trustCard, setTrustCard] = useState<TrustCard | null>(null);
   const [voiceSource, setVoiceSource] = useState<string>("");
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [sttSupported, setSttSupported] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const pushEvent = useCallback((ev: Omit<TimelineEvent, "t">) => {
     const t = Math.max(0, Math.round((Date.now() - startMsRef.current) / 1000));
     timelineRef.current = [...timelineRef.current.slice(-29), { t, ...ev }];
   }, []);
 
+  const pushIrregularity = useCallback((msg: string) => {
+    const stamp = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const line = `${stamp} · ${msg}`;
+    setIrregularityLog((prev) => [...prev.slice(-14), line]);
+  }, []);
+
   const getStarterForLang = useCallback(
     (prob: ProblemPayload, lang: SupportedLanguage) =>
-      prob.starter_codes?.[lang] || prob.starter_code,
+      prob.editable_starters?.[lang] ||
+      prob.starter_codes?.[lang] ||
+      prob.starter_code,
+    []
+  );
+
+  const assembleFullCode = useCallback(
+    (prob: ProblemPayload, lang: SupportedLanguage, bodyCode: string) => {
+      const header = prob.locked_headers?.[lang] || "";
+      const footer = prob.locked_footers?.[lang] || "";
+      if (!header) return bodyCode;
+      return `${header}\n${bodyCode}${footer ? `\n${footer}` : ""}`;
+    },
     []
   );
 
@@ -129,7 +156,9 @@ export default function AssessPage() {
 
   // Check existing token on mount
   useEffect(() => {
-    setSttSupported(hasSpeechRecognition());
+    const hasRecorder =
+      typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+    setSttSupported(hasRecorder || hasSpeechRecognition());
     const savedToken = localStorage.getItem(TOKEN_KEY);
     if (!savedToken) {
       setAuthChecking(false);
@@ -246,9 +275,11 @@ export default function AssessPage() {
           head_turn_spikes: 0,
           camera_enabled: true,
           duration_sec: 0,
+          irregularity_log: [],
         });
+        setIrregularityLog([]);
         timelineRef.current = [
-          { t: 0, event: "session_started", code: starter },
+          { t: 0, event: "session_started", code: assembleFullCode(data, activeLang, starter) },
         ];
         setStage("coding");
         setSessionId(null);
@@ -317,11 +348,12 @@ export default function AssessPage() {
       if (document.hidden) {
         setCues((prev) => ({ ...prev, tab_switches: prev.tab_switches + 1 }));
         pushEvent({ event: "tab_switch", note: "Browser tab lost focus" });
+        pushIrregularity("Tab switched away");
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [stage, pushEvent]);
+  }, [stage, pushEvent, pushIrregularity]);
 
   const handleFaceMetrics = useCallback(
     (delta: {
@@ -332,18 +364,23 @@ export default function AssessPage() {
       if (stage !== "coding") return;
       setCues((prev) => {
         const nextOff = prev.offscreen_gaze_sec + delta.offscreenSecDelta;
-        if (!gazeLoggedRef.current && nextOff >= 8) {
+        if (!gazeLoggedRef.current && nextOff >= 6) {
           gazeLoggedRef.current = true;
           pushEvent({
             event: "off_screen_gaze",
             note: `Prolonged off-screen gaze (${nextOff.toFixed(1)}s)`,
           });
+          pushIrregularity(`Off-screen gaze (${nextOff.toFixed(1)}s)`);
+        }
+        if (delta.headTurnSpike) {
+          pushIrregularity("Sharp head turn detected");
         }
         if (delta.secondFace) {
           pushEvent({
             event: "second_face",
             note: "Local mesh detected 2+ faces",
           });
+          pushIrregularity("2+ faces detected in frame");
         }
         return {
           ...prev,
@@ -354,7 +391,7 @@ export default function AssessPage() {
         };
       });
     },
-    [stage, pushEvent]
+    [stage, pushEvent, pushIrregularity]
   );
 
   const handleLargePaste = useCallback(
@@ -364,25 +401,27 @@ export default function AssessPage() {
         large_paste_count: prev.large_paste_count + 1,
         max_paste_chars: Math.max(prev.max_paste_chars, chars),
       }));
+      pushIrregularity(`Large paste (${chars} chars)`);
       setTimeout(() => {
         pushEvent({
           event: "paste_burst",
           note: `Pasted ${chars} chars in 1 event`,
-          code,
+          code: problem ? assembleFullCode(problem, language, code) : code,
         });
       }, 60);
     },
-    [pushEvent, code]
+    [pushEvent, pushIrregularity, problem, language, code, assembleFullCode]
   );
 
   const handleRunPublicTests = async () => {
     if (!problem) return;
     setRunningTests(true);
     setErrorMsg(null);
+    const fullCode = assembleFullCode(problem, language, code);
     const fnName = getFnNameForLang(problem, language);
     const results = await runTestsByLanguage(
       language,
-      code,
+      fullCode,
       fnName,
       problem.public_tests
     );
@@ -391,7 +430,7 @@ export default function AssessPage() {
     pushEvent({
       event: passed === results.length ? "test_passed" : "test_failed",
       note: `[${language}] Public ${passed}/${results.length} passed`,
-      code,
+      code: fullCode,
     });
     setRunningTests(false);
   };
@@ -405,16 +444,17 @@ export default function AssessPage() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      const fullCode = assembleFullCode(problem, language, code);
       const fnName = getFnNameForLang(problem, language);
       const pubRes = await runTestsByLanguage(
         language,
-        code,
+        fullCode,
         fnName,
         problem.public_tests
       );
       const hidRes = await runTestsByLanguage(
         language,
-        code,
+        fullCode,
         fnName,
         problem.hidden_tests
       );
@@ -426,7 +466,7 @@ export default function AssessPage() {
       pushEvent({
         event: hidPassed === hidRes.length ? "test_passed" : "test_failed",
         note: `[${language}] Public ${pubPassed}/${pubRes.length} · Hidden ${hidPassed}/${hidRes.length}`,
-        code,
+        code: fullCode,
       });
 
       const finalCues: AttentionCues = {
@@ -436,6 +476,7 @@ export default function AssessPage() {
           1,
           Math.round((Date.now() - startMsRef.current) / 1000)
         ),
+        irregularity_log: irregularityLog,
       };
 
       const res = await fetch("/api/py/sessions/submit", {
@@ -448,7 +489,7 @@ export default function AssessPage() {
           candidate_label: user?.name || "Candidate",
           problem_id: problem.id,
           language,
-          code,
+          code: fullCode,
           public_passed: pubPassed,
           public_total: pubRes.length,
           hidden_passed: hidPassed,
@@ -486,14 +527,17 @@ export default function AssessPage() {
     }
   };
 
-  const toggleMic = () => {
-    const w = window as unknown as Record<string, any>;
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechRec) return;
+  const toggleMic = async () => {
+    // Stop active recording and transcribe via Gemini Flash STT (/api/py/stt).
+    if (listening && mediaRecorderRef.current) {
+      setListening(false);
+      mediaRecorderRef.current.stop();
+      return;
+    }
 
-    if (listening) {
+    if (listening && recognitionRef.current) {
       try {
-        recognitionRef.current?.stop();
+        recognitionRef.current.stop();
       } catch {
         // ignore
       }
@@ -502,6 +546,68 @@ export default function AssessPage() {
     }
 
     stopSpeaking();
+    setErrorMsg(null);
+
+    if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunksRef.current = [];
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(audioChunksRef.current, {
+            type: recorder.mimeType || "audio/webm",
+          });
+          if (blob.size < 400) return;
+          setTranscribing(true);
+          try {
+            const arrayBuf = await blob.arrayBuffer();
+            const bytes = new Uint8Array(arrayBuf);
+            let binary = "";
+            for (let i = 0; i < bytes.length; i++) {
+              binary += String.fromCharCode(bytes[i]);
+            }
+            const audio_base64 = btoa(binary);
+            const res = await fetch("/api/py/stt", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                audio_base64,
+                mime_type: blob.type || "audio/webm",
+              }),
+            });
+            const data = await res.json();
+            if (data?.ok && data?.transcript) {
+              setAnswerText((prev) =>
+                prev.trim() ? `${prev.trim()} ${data.transcript}` : data.transcript
+              );
+            } else {
+              setErrorMsg(data?.error || "Could not transcribe audio — you can also type.");
+            }
+          } catch {
+            setErrorMsg("Audio transcription failed — please type your answer.");
+          } finally {
+            setTranscribing(false);
+          }
+        };
+
+        recorder.start();
+        setListening(true);
+        return;
+      } catch {
+        // Fallback to browser SpeechRecognition if MediaRecorder fails.
+      }
+    }
+
+    const w = window as unknown as Record<string, any>;
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) return;
     const rec = new SpeechRec();
     rec.lang = "en-US";
     rec.interimResults = true;
@@ -889,6 +995,7 @@ export default function AssessPage() {
                 offscreenSec={cues.offscreen_gaze_sec}
                 secondFaceEvents={cues.second_face_events}
                 headTurnSpikes={cues.head_turn_spikes}
+                irregularityLog={irregularityLog}
               />
 
               <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[11px]">
@@ -943,7 +1050,9 @@ export default function AssessPage() {
                 value={code}
                 onChange={setCode}
                 onLargePaste={handleLargePaste}
-                minHeight={380}
+                lockedHeader={problem.locked_headers?.[language]}
+                lockedFooter={problem.locked_footers?.[language]}
+                minHeight={340}
               />
 
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1049,7 +1158,11 @@ export default function AssessPage() {
                 )}
               </div>
               <CodeEditor
-                value={code}
+                value={
+                  problem
+                    ? assembleFullCode(problem, language, code)
+                    : code
+                }
                 onChange={() => undefined}
                 readOnly
                 highlightRange={
@@ -1151,7 +1264,7 @@ export default function AssessPage() {
                         ) : (
                           <Mic className="h-3.5 w-3.5 text-sky-400" />
                         )}
-                        {listening ? "Stop Mic" : "Speak Answer"}
+                        {listening ? "Stop & Transcribe" : transcribing ? "Transcribing..." : "Speak Answer"}
                       </button>
                     ) : (
                       <span className="text-[11px] text-slate-500">

@@ -1,12 +1,15 @@
 "use client";
 
 import { useRef } from "react";
+import { Lock } from "lucide-react";
 
 interface CodeEditorProps {
   value: string;
   onChange: (next: string) => void;
   onLargePaste?: (chars: number) => void;
   highlightRange?: { start: number; end: number } | null;
+  lockedHeader?: string;
+  lockedFooter?: string;
   readOnly?: boolean;
   minHeight?: number;
 }
@@ -16,8 +19,10 @@ export function CodeEditor({
   onChange,
   onLargePaste,
   highlightRange,
+  lockedHeader,
+  lockedFooter,
   readOnly = false,
-  minHeight = 360,
+  minHeight = 320,
 }: CodeEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lines = value.split("\n");
@@ -82,55 +87,57 @@ export function CodeEditor({
   }
 
   return (
-    <div
-      className="relative flex overflow-hidden rounded-xl border border-slate-800 bg-slate-950 font-mono text-[13px] leading-6 focus-within:border-sky-500/60"
-      style={{ minHeight }}
-    >
-      <div className="select-none border-r border-slate-800/80 bg-slate-950/90 py-3 pl-2 pr-3 text-right text-xs text-slate-600">
-        {lines.map((_, idx) => {
-          const lineNum = idx + 1;
-          const active = isHighlighted(lineNum);
-          return (
-            <div
-              key={lineNum}
-              className={`h-6 ${active ? "font-semibold text-sky-400" : ""}`}
-            >
-              {lineNum}
-            </div>
-          );
-        })}
+    <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950 font-mono text-[13px] leading-6 focus-within:border-sky-500/60">
+      {lockedHeader && (
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/90 px-4 py-2 text-xs text-sky-300">
+          <pre className="m-0 overflow-x-auto whitespace-pre font-mono">
+            {lockedHeader}
+          </pre>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+            <Lock className="h-2.5 w-2.5" />
+            Locked
+          </span>
+        </div>
+      )}
+
+      <div className="relative flex" style={{ minHeight }}>
+        <div className="select-none border-r border-slate-800/80 bg-slate-950/90 py-3 pl-2 pr-3 text-right text-xs text-slate-600">
+          {lines.map((_, idx) => {
+            const lineNum = idx + (lockedHeader ? 2 : 1);
+            const active = isHighlighted(lineNum);
+            return (
+              <div
+                key={lineNum}
+                className={`h-6 ${active ? "font-semibold text-sky-400" : ""}`}
+              >
+                {lineNum}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="relative flex-1 overflow-auto">
+          <textarea
+            ref={textareaRef}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            className="relative z-10 h-full w-full resize-none bg-transparent px-4 py-3 font-mono text-[13px] leading-6 text-slate-100 outline-none"
+            style={{ minHeight }}
+            placeholder="Write your solution below..."
+          />
+        </div>
       </div>
 
-      <div className="relative flex-1 overflow-auto">
-        {highlightRange && (
-          <div className="pointer-events-none absolute inset-0 py-3">
-            {lines.map((_, idx) => {
-              const lineNum = idx + 1;
-              return (
-                <div
-                  key={lineNum}
-                  className={`h-6 ${
-                    isHighlighted(lineNum) ? "bg-sky-500/15" : ""
-                  }`}
-                />
-              );
-            })}
-          </div>
-        )}
-        <textarea
-          ref={textareaRef}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          className="relative z-10 h-full w-full resize-none bg-transparent px-4 py-3 font-mono text-[13px] leading-6 text-slate-100 outline-none"
-          style={{ minHeight }}
-          placeholder="Write your solution here..."
-        />
-      </div>
+      {lockedFooter && (
+        <div className="border-t border-slate-800/80 bg-slate-900/90 px-4 py-1.5 text-xs text-sky-300">
+          <pre className="m-0 font-mono">{lockedFooter}</pre>
+        </div>
+      )}
     </div>
   );
 }

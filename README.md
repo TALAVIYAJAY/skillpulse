@@ -45,7 +45,7 @@ python evals/run_evals.py
 npm run build
 ```
 
-Latest automated eval result: **`24 passed, 0 failed`**.
+Latest automated eval result: **`22 passed, 0 failed`**.
 
 ## Environment Variables
 - `GEMINI_API_KEY` — Google AI Studio free-tier key (server-side only)

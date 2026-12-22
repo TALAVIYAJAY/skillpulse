@@ -136,11 +136,11 @@ export default function HomePage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
             <Code2 className="mb-3 h-5 w-5 text-sky-400" />
             <h2 className="text-sm font-semibold text-white">
-              8 Practical Challenges
+              3 Locked Practical Challenges
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Random unseen picker with fresh randomized hidden tests executed
-              safely in an isolated browser Web Worker.
+              JavaScript, TypeScript &amp; Python 3 with reference-solution AI
+              grading and isolated browser hidden tests.
             </p>
           </div>
 

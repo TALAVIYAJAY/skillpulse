@@ -18,6 +18,7 @@ interface FaceMeshPanelProps {
   offscreenSec: number;
   secondFaceEvents: number;
   headTurnSpikes: number;
+  irregularityLog?: string[];
 }
 
 interface NormalizedLandmark {
@@ -81,6 +82,7 @@ export function FaceMeshPanel({
   offscreenSec,
   secondFaceEvents,
   headTurnSpikes,
+  irregularityLog = [],
 }: FaceMeshPanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -461,6 +463,25 @@ export function FaceMeshPanel({
             {secondFaceEvents}
           </div>
         </div>
+      </div>
+
+      {/* Live Local Irregularity Log (0 AI calls while coding) */}
+      <div className="mt-2 rounded-lg border border-slate-800/80 bg-slate-950/80 p-2">
+        <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-300">
+          <span>Live Irregularity Log</span>
+          <span className="text-slate-500">0 AI calls</span>
+        </div>
+        {irregularityLog.length === 0 ? (
+          <p className="text-[10px] text-slate-500">No irregularities flagged yet.</p>
+        ) : (
+          <ul className="max-h-24 space-y-1 overflow-y-auto text-[10px] text-amber-300">
+            {irregularityLog.slice(-5).map((entry, idx) => (
+              <li key={idx} className="truncate font-mono">
+                {entry}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

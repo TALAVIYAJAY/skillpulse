@@ -1,10 +1,18 @@
-"""Free-tier, rate-limit-proof Gemini REST client with deterministic fallbacks."""
+"""Free-tier Gemini REST client:
+- Multi-model fallback for defense planning & reference-solution grading.
+- Real WAV-wrapped 24 kHz TTS using the selected 'Kore' studio voice.
+- Multimodal STT (audio/webm or audio/wav -> accurate technical transcript).
+- Deterministic fallbacks so rate limits never break the app.
+"""
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import re
+import wave
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
@@ -20,6 +28,8 @@ TEXT_MODELS = [
 TTS_MODELS = [
     "gemini-2.5-flash-preview-tts",
 ]
+
+SELECTED_TTS_VOICE = "Kore"
 
 
 def _get_api_key() -> str:
@@ -53,12 +63,22 @@ def _numbered_code(code: str) -> str:
     return "\n".join(f"{i+1:02d}: {line}" for i, line in enumerate(code.splitlines()))
 
 
+def _pcm_to_wav_base64(raw_pcm: bytes, sample_rate: int = 24000) -> str:
+    """Wrap raw 16-bit mono PCM bytes from Gemini TTS in a standard 44-byte WAV header."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(raw_pcm)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _fallback_defense_plan(
     problem_title: str,
     code: str,
     cues: Dict[str, Any],
 ) -> Dict[str, Any]:
-    lines = [l for l in code.splitlines() if l.strip()]
     total_lines = max(1, len(code.splitlines()))
     mid_start = max(1, min(total_lines, 2))
     mid_end = min(total_lines, max(mid_start, min(8, total_lines)))
@@ -68,17 +88,17 @@ def _fallback_defense_plan(
     if paste_bursts > 0:
         auth_q = (
             f"I noticed a larger paste block during '{problem_title}'. "
-            f"In your own words, walk me step by step through lines {mid_start}–{mid_end} and why you structured it that way."
+            f"Walk me step by step through lines {mid_start}–{mid_end} in your own words."
         )
     elif offscreen >= 8:
         auth_q = (
-            f"Take a quick moment on lines {mid_start}–{mid_end}: what was the trickiest decision you made while writing this, "
-            "and what alternative approach did you rule out?"
+            f"On lines {mid_start}–{mid_end}, what was the trickiest decision you made "
+            "and what alternative did you rule out?"
         )
     else:
         auth_q = (
-            f"Walk me through lines {mid_start}–{mid_end} in your own words: if a teammate reviewed this PR, "
-            "how would you explain your design choice?"
+            f"Walk me through lines {mid_start}–{mid_end}: how would you explain your "
+            "design choice in a pull request review?"
         )
 
     return {
@@ -90,24 +110,24 @@ def _fallback_defense_plan(
                 "concept": "Core Logic",
                 "line_start": mid_start,
                 "line_end": mid_end,
-                "question": f"Walk me through the core logic of your `{problem_title}` solution — what state or data structure drives the main loop?",
-                "what_to_listen_for": "Mentions the actual data structure, ordering/state updates, and return value.",
+                "question": f"Walk me through the core logic of your `{problem_title}` solution — what data structure drives the main loop?",
+                "what_to_listen_for": "Matches the actual algorithm and explains state updates accurately.",
             },
             {
                 "id": "q2",
                 "concept": "Time & Space Complexity",
                 "line_start": 1,
                 "line_end": min(total_lines, 12),
-                "question": "What is the time and space complexity of your implementation, and where is the main bottleneck if input grows 100x?",
-                "what_to_listen_for": "Accurate Big-O estimate referencing sorting, loops, or map/set storage.",
+                "question": "What is the time and space complexity of your implementation if the input grows 100x?",
+                "what_to_listen_for": "Accurate Big-O analysis referencing sorting, loops, or storage.",
             },
             {
                 "id": "q3",
                 "concept": "Edge Cases",
                 "line_start": max(1, total_lines - 6),
                 "line_end": total_lines,
-                "question": "Name one tricky edge case (like empty input, duplicates, null values, or boundary limits) and explain how your code handles it.",
-                "what_to_listen_for": "Identifies a concrete edge case and traces the code branch.",
+                "question": "Name one tricky edge case (empty input, duplicates, or boundary limits) and explain how your code handles it.",
+                "what_to_listen_for": "Identifies a concrete edge case and traces the exact branch.",
             },
             {
                 "id": "q4",
@@ -115,9 +135,9 @@ def _fallback_defense_plan(
                 "line_start": mid_start,
                 "line_end": min(total_lines, mid_end + 3),
                 "question": auth_q,
-                "what_to_listen_for": "Natural, specific ownership reasoning consistent with the submitted lines.",
+                "what_to_listen_for": "Clear ownership reasoning consistent with the submitted lines.",
             },
-        ][: (4 if lines else 3)],
+        ],
     }
 
 
@@ -130,24 +150,29 @@ def generate_defense_plan(
     hidden_total: int,
     cues: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Single Gemini REST call to generate targeted line-linked verification questions."""
+    """Single Gemini REST call comparing candidate code against the real reference solution."""
     api_key = _get_api_key()
     if not api_key:
         return _fallback_defense_plan(problem["title"], code, cues)
 
-    prompt = f"""You are a friendly, sharp senior software engineer running a short post-coding concept defense.
-Your goal is to verify the candidate genuinely understands the exact code they submitted — NOT to be adversarial.
+    reference_solution = problem.get("reference_solution", "")
+    irregularities = cues.get("irregularity_log") or []
+    irreg_text = "\n".join(f"- {entry}" for entry in irregularities[:10]) if irregularities else "None recorded"
+
+    prompt = f"""You are a sharp, fair senior engineer running a brief post-coding concept defense.
+Verify the candidate truly understands both the problem AND the exact code they submitted.
 
 Problem: {problem['title']} ({problem['track']})
 Public tests passed: {public_passed}/{public_total}
 Hidden tests passed: {hidden_passed}/{hidden_total}
-Session numeric cues (neutral triggers, zero biometrics stored):
-- Large paste bursts: {cues.get('large_paste_count', 0)} (max {cues.get('max_paste_chars', 0)} chars)
-- Tab switches: {cues.get('tab_switches', 0)}
-- Off-screen gaze seconds: {cues.get('offscreen_gaze_sec', 0)}
-- Second face events: {cues.get('second_face_events', 0)}
+Live irregularity events (local browser only, zero video stored):
+{irreg_text}
+Numeric summary: pastes={cues.get('large_paste_count', 0)}, tab_switches={cues.get('tab_switches', 0)}, offscreen_sec={cues.get('offscreen_gaze_sec', 0)}, second_face={cues.get('second_face_events', 0)}
 
-Submitted code (numbered lines):
+Reference solution (for your grading context — NEVER reveal it to the candidate!):
+{reference_solution}
+
+Candidate submitted code (numbered lines):
 {_numbered_code(code)}
 
 Return ONLY valid JSON with this exact shape:
@@ -158,8 +183,8 @@ Return ONLY valid JSON with this exact shape:
       "concept": "Core Logic",
       "line_start": 1,
       "line_end": 6,
-      "question": "Concise spoken-style question referencing specific lines or variable names",
-      "what_to_listen_for": "Brief rubric for evaluator"
+      "question": "Short spoken question referencing their code (or asking how they would solve it if code is empty/broken).",
+      "what_to_listen_for": "Specific detail from the problem & reference solution"
     }},
     {{
       "id": "q2",
@@ -182,12 +207,12 @@ Return ONLY valid JSON with this exact shape:
       "concept": "Authenticity Check",
       "line_start": 1,
       "line_end": 10,
-      "question": "If large_paste_count > 0 or offscreen_gaze_sec >= 8 or tab_switches > 0, politely ask them to walk through a specific block in their own words. Otherwise ask a creative 'what if' twist.",
+      "question": "If any paste/tab/gaze/second_face irregularity occurred, politely ask them to explain that specific moment/block in their own words. Otherwise ask a concise 'what if' edge twist.",
       "what_to_listen_for": "..."
     }}
   ]
 }}
-Keep each question under 32 words so it sounds natural spoken aloud."""
+Keep every question under 30 words so it sounds natural spoken aloud."""
 
     try:
         from google import genai
@@ -214,35 +239,33 @@ Keep each question under 32 words so it sounds natural spoken aloud."""
 def _fallback_evaluate_answer(answer: str, concept: str) -> Dict[str, Any]:
     words = [w for w in re.findall(r"[a-zA-Z0-9_]+", answer.lower()) if len(w) >= 3]
     tech_terms = {
-        "loop", "sort", "map", "set", "array", "stack", "hash", "cache", "queue",
-        "window", "index", "null", "empty", "time", "space", "log", "linear",
-        "constant", "edge", "case", "duplicate", "filter", "slice", "clamp",
-        "cycle", "dfs", "visited", "quote", "bracket", "expire", "ttl", "deny",
-        "admin", "owner", "error", "count", "merge", "overlap", "mutation",
-        "o", "n", "nlogn",
+        "loop", "sort", "map", "set", "dict", "array", "list", "queue", "pointer",
+        "window", "index", "null", "none", "empty", "time", "space", "log", "linear",
+        "constant", "edge", "case", "duplicate", "clamp", "expire", "ttl", "page",
+        "slice", "overwrite", "boundary", "inclusive", "head", "ceil", "floor",
     }
     hits = len(set(words) & tech_terms)
-    if len(words) >= 14 and hits >= 2:
+    if len(words) >= 12 and hits >= 2:
         return {
             "source": "deterministic-fallback",
             "status": "verified",
             "score": 88,
-            "feedback": f"Clear explanation covering concrete details for {concept}.",
+            "feedback": f"Clear explanation covering concrete technical details for {concept}.",
             "follow_up": "",
         }
-    if len(words) >= 7:
+    if len(words) >= 8 and hits >= 1:
         return {
             "source": "deterministic-fallback",
             "status": "needs_clarity",
-            "score": 60,
-            "feedback": f"Good direction on {concept}, though a bit brief — mentioning specific lines or complexity makes it stronger.",
-            "follow_up": "Can you mention the exact data structure or edge case in your code that handles that?",
+            "score": 55,
+            "feedback": f"Partially addresses {concept}, but needs more specific reasoning or edge-case detail.",
+            "follow_up": "",
         }
     return {
         "source": "deterministic-fallback",
         "status": "unverified",
-        "score": 25,
-        "feedback": f"Answer was too short to confirm understanding of {concept}.",
+        "score": 0,
+        "feedback": f"Answer did not demonstrate sufficient understanding of {concept}.",
         "follow_up": "",
     }
 
@@ -252,20 +275,25 @@ def evaluate_defense_answer(
     code: str,
     question: Dict[str, Any],
     answer: str,
+    reference_solution: str = "",
 ) -> Dict[str, Any]:
-    """Evaluate a single spoken/typed defense answer."""
+    """Evaluate a spoken/typed defense answer strictly against the problem & reference solution."""
     api_key = _get_api_key()
     concept = str(question.get("concept", "Core Logic"))
     if not api_key or len(answer.strip()) < 3:
         return _fallback_evaluate_answer(answer, concept)
 
-    prompt = f"""Evaluate a candidate's answer to a short code-defense question. Be fair, concise, and evidence-based.
+    prompt = f"""You are grading a candidate's answer to a technical code-defense question.
+Be STRICT about correctness: wrong, vague, joke, or irrelevant answers MUST be marked "unverified" with score 0–25.
 
 Problem: {problem_title}
 Concept: {concept}
 Question asked: {question.get('question', '')}
 What to listen for: {question.get('what_to_listen_for', '')}
 Candidate answer: {answer}
+
+Reference solution (ground truth):
+{reference_solution or 'N/A'}
 
 Candidate code (numbered):
 {_numbered_code(code)}
@@ -274,8 +302,8 @@ Return ONLY valid JSON:
 {{
   "status": "verified" | "needs_clarity" | "unverified",
   "score": 0 to 100,
-  "feedback": "1 concise, neutral sentence explaining why",
-  "follow_up": "Optional 1-sentence follow-up ONLY if status is needs_clarity, else empty string"
+  "feedback": "1 concise, neutral sentence explaining correctness",
+  "follow_up": ""
 }}"""
 
     try:
@@ -291,7 +319,7 @@ Return ONLY valid JSON:
                         "source": "gemini",
                         "model": model,
                         "status": parsed["status"],
-                        "score": max(0, min(100, int(parsed.get("score", 60)))),
+                        "score": max(0, min(100, int(parsed.get("score", 0)))),
                         "feedback": str(parsed.get("feedback", "")).strip() or "Answer reviewed.",
                         "follow_up": str(parsed.get("follow_up", "")).strip(),
                     }
@@ -303,14 +331,47 @@ Return ONLY valid JSON:
     return _fallback_evaluate_answer(answer, concept)
 
 
+def transcribe_audio_base64(audio_base64: str, mime_type: str = "audio/webm") -> Dict[str, Any]:
+    """Transcribe candidate mic audio accurately using Gemini Flash multimodal REST."""
+    api_key = _get_api_key()
+    if not api_key or not audio_base64:
+        return {"ok": False, "error": "Gemini API key or audio missing."}
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        raw_bytes = base64.b64decode(audio_base64)
+        client = genai.Client(api_key=api_key)
+        clean_mime = (mime_type or "audio/webm").split(";", 1)[0].strip()
+
+        for model in TEXT_MODELS:
+            try:
+                resp = client.models.generate_content(
+                    model=model,
+                    contents=[
+                        types.Part.from_bytes(data=raw_bytes, mime_type=clean_mime),
+                        "Transcribe this spoken software engineering answer verbatim into plain text. Preserve technical terms like O(n log n), Map, dict, slice, pointer, TTL, null, None, etc. Return ONLY the transcript text.",
+                    ],
+                )
+                text = (getattr(resp, "text", "") or "").strip()
+                if text:
+                    return {"ok": True, "model": model, "transcript": text}
+            except Exception:
+                continue
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+    return {"ok": False, "error": "Transcription unavailable right now."}
+
+
 def synthesize_tts_base64(text: str) -> Dict[str, Any]:
-    """Try Gemini TTS REST for natural speech; cleanly signal browser fallback on error/limit."""
+    """Generate natural studio-quality speech using Gemini TTS ('Kore') wrapped as playable WAV."""
     api_key = _get_api_key()
     if not api_key or not text.strip():
         return {"ok": False, "fallback": "browser"}
 
     try:
-        import base64
         from google import genai
         from google.genai import types
 
@@ -325,7 +386,7 @@ def synthesize_tts_base64(text: str) -> Dict[str, Any]:
                         speech_config=types.SpeechConfig(
                             voice_config=types.VoiceConfig(
                                 prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                    voice_name="Kore"
+                                    voice_name=SELECTED_TTS_VOICE
                                 )
                             )
                         ),
@@ -337,17 +398,25 @@ def synthesize_tts_base64(text: str) -> Dict[str, Any]:
                     for part in parts:
                         inline = getattr(part, "inline_data", None)
                         if inline and getattr(inline, "data", None):
-                            raw_bytes = inline.data
-                            b64 = (
-                                raw_bytes
-                                if isinstance(raw_bytes, str)
-                                else base64.b64encode(raw_bytes).decode("ascii")
+                            raw_data = inline.data
+                            raw_bytes = (
+                                base64.b64decode(raw_data)
+                                if isinstance(raw_data, str)
+                                else bytes(raw_data)
                             )
+                            mime = str(getattr(inline, "mime_type", "") or "").lower()
+                            if "l16" in mime or "pcm" in mime or not raw_bytes.startswith(b"RIFF"):
+                                b64_wav = _pcm_to_wav_base64(raw_bytes, sample_rate=24000)
+                                out_mime = "audio/wav"
+                            else:
+                                b64_wav = base64.b64encode(raw_bytes).decode("ascii")
+                                out_mime = mime or "audio/wav"
                             return {
                                 "ok": True,
                                 "model": model,
-                                "mime_type": getattr(inline, "mime_type", "audio/wav") or "audio/wav",
-                                "audio_base64": b64,
+                                "voice": SELECTED_TTS_VOICE,
+                                "mime_type": out_mime,
+                                "audio_base64": b64_wav,
                             }
             except Exception:
                 continue
