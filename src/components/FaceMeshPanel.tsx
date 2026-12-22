@@ -125,9 +125,14 @@ export function FaceMeshPanel({
     const calibPitch: number[] = [];
     let baseYaw: number | null = null;
     let basePitch: number | null = null;
-    // Require sustained >= 1.0s away before logging a directional head-turn event
+    // Require sustained >= 0.8s away before logging a directional head-turn event
     let awayStartMs: number | null = null;
     let awayLoggedForHold = false;
+    // Remember last active turn direction so extreme turns past frontal lock still log RIGHT/LEFT/UP/DOWN
+    let lastTurnDir: "LEFT" | "RIGHT" | "UP" | "DOWN" | null = null;
+    let lastTurnYaw = 0;
+    let lastTurnPitch = 0;
+    let lastTurnSeenMs = 0;
 
     async function start() {
       setStatus("Requesting webcam access...");
@@ -303,11 +308,20 @@ export function FaceMeshPanel({
 
                   if (faces.length === 0) {
                     offscreenSecDelta = dtSec;
-                    direction = "MISSING";
+                    // If a face just rotated out of frontal range after turning, attribute to that direction!
+                    const recentTurn =
+                      lastTurnDir !== null && nowMs - lastTurnSeenMs < 4000;
+                    if (recentTurn && lastTurnDir) {
+                      direction = lastTurnDir;
+                      yawDelta = lastTurnYaw;
+                      pitchDelta = lastTurnPitch;
+                    } else {
+                      direction = "MISSING";
+                    }
                     if (awayStartMs === null) {
                       awayStartMs = nowMs;
                       awayLoggedForHold = false;
-                    } else if (!awayLoggedForHold && nowMs - awayStartMs >= 1000) {
+                    } else if (!awayLoggedForHold && nowMs - awayStartMs >= 800) {
                       headTurnSpike = true;
                       awayLoggedForHold = true;
                       lastTurnMs = nowMs;
@@ -344,26 +358,32 @@ export function FaceMeshPanel({
 
                         const absY = Math.abs(yawDelta);
                         const absP = Math.abs(pitchDelta);
-                        // Balanced thresholds: ignores tiny glances, catches real L/R/U/D turns
-                        if (absY > 15 || absP > 13) {
+                        // Lock direction early (10°/9°) so extreme turns always log accurate direction
+                        if (absY > 10 || absP > 9) {
                           offscreenSecDelta = dtSec;
-                          if (absP >= absY && absP > 13) {
+                          if (absP >= absY && absP > 9) {
                             direction = pitchDelta > 0 ? "DOWN" : "UP";
                           } else {
                             direction = yawDelta > 0 ? "RIGHT" : "LEFT";
                           }
+                          lastTurnDir = direction;
+                          lastTurnYaw = yawDelta;
+                          lastTurnPitch = pitchDelta;
+                          lastTurnSeenMs = nowMs;
+
                           if (awayStartMs === null) {
                             awayStartMs = nowMs;
                             awayLoggedForHold = false;
-                          } else if (!awayLoggedForHold && nowMs - awayStartMs >= 1000) {
+                          } else if (!awayLoggedForHold && nowMs - awayStartMs >= 800) {
                             headTurnSpike = true;
                             awayLoggedForHold = true;
                             lastTurnMs = nowMs;
                           }
                         } else {
-                          // Looking back at monitor — reset sustained hold timer
+                          // Looking back straight at monitor — reset timers & cached direction
                           awayStartMs = null;
                           awayLoggedForHold = false;
+                          lastTurnDir = null;
                         }
                       }
                     }
