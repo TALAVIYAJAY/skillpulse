@@ -156,19 +156,18 @@ export default function AssessPage() {
     []
   );
 
-  // Check existing token on mount
+  // Check existing cookie OR token on mount (no need to sign in again!)
   useEffect(() => {
     const hasRecorder =
       typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
     setSttSupported(hasRecorder || hasSpeechRecognition());
     const savedToken = localStorage.getItem(TOKEN_KEY);
-    if (!savedToken) {
-      setAuthChecking(false);
-      setStage("auth");
-      return;
-    }
+    const headers: HeadersInit = savedToken
+      ? { Authorization: `Bearer ${savedToken}` }
+      : {};
     fetch("/api/py/auth/me", {
-      headers: { Authorization: `Bearer ${savedToken}` },
+      headers,
+      credentials: "include",
       cache: "no-store",
     })
       .then(async (res) => {
@@ -176,7 +175,7 @@ export default function AssessPage() {
         return res.json();
       })
       .then((data) => {
-        setToken(savedToken);
+        if (savedToken) setToken(savedToken);
         setUser(data.user as AuthUser);
         setHistory(data.history as UserHistory);
         setStage("camera_gate");
@@ -212,6 +211,7 @@ export default function AssessPage() {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -229,8 +229,16 @@ export default function AssessPage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     stopSpeaking();
+    try {
+      await fetch("/api/py/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {
+      // ignore
+    }
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
@@ -253,6 +261,7 @@ export default function AssessPage() {
       try {
         const res = await fetch("/api/py/problems/random", {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
             ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
@@ -457,7 +466,7 @@ export default function AssessPage() {
   };
 
   const handleSubmitAndStartDefense = async () => {
-    if (!problem || !token) return;
+    if (!problem) return;
     if (!cameraReady) {
       setErrorMsg("Camera must remain enabled during the assessment.");
       return;
@@ -502,9 +511,10 @@ export default function AssessPage() {
 
       const res = await fetch("/api/py/sessions/submit", {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           candidate_label: user?.name || "Candidate",

@@ -8,11 +8,16 @@ import {
   Code2,
   Database,
   Loader2,
+  LogIn,
   Mic,
   ShieldCheck,
   Sparkles,
   XCircle,
 } from "lucide-react";
+import { ProfileMenu } from "@/components/ProfileMenu";
+import type { AuthUser } from "@/lib/types";
+
+const TOKEN_KEY = "skillpulse_auth_token_v1";
 
 interface HealthResponse {
   status: string;
@@ -73,10 +78,18 @@ function StatusPill({
 export default function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [attemptCount, setAttemptCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
+    const savedToken =
+      typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null;
+    const authHeaders: HeadersInit = savedToken
+      ? { Authorization: `Bearer ${savedToken}` }
+      : {};
+
     Promise.all([
       fetch("/api/py/health", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -84,10 +97,21 @@ export default function HomePage() {
       fetch("/api/py/sessions?limit=6", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-    ]).then(([h, s]) => {
+      fetch("/api/py/auth/me", {
+        cache: "no-store",
+        credentials: "include",
+        headers: authHeaders,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([h, s, me]) => {
       if (!active) return;
       if (h) setHealth(h as HealthResponse);
       if (s?.sessions) setSessions(s.sessions as SessionSummary[]);
+      if (me?.user) {
+        setUser(me.user as AuthUser);
+        setAttemptCount(Number(me.history?.attempt_count || 0));
+      }
       setLoading(false);
     });
     return () => {
@@ -95,9 +119,51 @@ export default function HomePage() {
     };
   }, []);
 
+  const handleSignOut = async () => {
+    try {
+      await fetch("/api/py/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {
+      // ignore
+    }
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+    setUser(null);
+    setAttemptCount(0);
+  };
+
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.14),_transparent_55%)] px-6 py-14">
+    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.14),_transparent_55%)] px-6 py-8">
       <div className="mx-auto max-w-5xl">
+        {/* Top Nav with persistent ProfileMenu */}
+        <nav className="mb-10 flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 px-4 py-2.5 backdrop-blur">
+          <Link href="/" className="text-sm font-bold text-white">
+            Skill<span className="text-sky-400">Pulse</span>
+          </Link>
+          <div className="flex items-center gap-3">
+            {user ? (
+              <ProfileMenu
+                user={user}
+                attemptCount={attemptCount}
+                onSignOut={handleSignOut}
+              />
+            ) : (
+              <Link
+                href="/assess"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                <LogIn className="h-3.5 w-3.5 text-sky-400" />
+                Sign In
+              </Link>
+            )}
+          </div>
+        </nav>
+
         {/* Hero */}
         <header className="mb-12 text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs font-medium text-sky-300">

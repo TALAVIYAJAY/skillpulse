@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Cookie, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -79,10 +79,41 @@ class SttRequest(BaseModel):
     mime_type: str = "audio/webm"
 
 
-def _require_user(authorization: Optional[str]) -> Dict[str, Any]:
-    if not authorization or not authorization.lower().startswith("bearer "):
+_COOKIE_NAME = "sp_session"
+_COOKIE_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
+
+
+def _set_auth_cookie(response: Response, token: str) -> None:
+    is_prod = bool(os.getenv("VERCEL"))
+    response.set_cookie(
+        key=_COOKIE_NAME,
+        value=token,
+        max_age=_COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=is_prod,
+        path="/",
+    )
+
+
+def _extract_token(
+    authorization: Optional[str],
+    cookie_token: Optional[str],
+) -> Optional[str]:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    if cookie_token:
+        return cookie_token.strip()
+    return None
+
+
+def _require_user(
+    authorization: Optional[str],
+    cookie_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    token = _extract_token(authorization, cookie_token)
+    if not token:
         raise HTTPException(status_code=401, detail="Please sign in to start an assessment.")
-    token = authorization.split(" ", 1)[1].strip()
     payload = auth.verify_session_token(token)
     if not payload or not payload.get("email"):
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
@@ -90,7 +121,7 @@ def _require_user(authorization: Optional[str]) -> Dict[str, Any]:
 
 
 @app.post("/api/py/auth/signup")
-def signup(req: SignupRequest):
+def signup(req: SignupRequest, response: Response):
     email = auth.normalize_email(req.email)
     name = (req.name or "").strip()
     password = req.password or ""
@@ -105,6 +136,7 @@ def signup(req: SignupRequest):
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     token = auth.create_session_token(email=user["email"], name=user["name"])
+    _set_auth_cookie(response, token)
     return {
         "token": token,
         "user": {"email": user["email"], "name": user["name"]},
@@ -113,12 +145,13 @@ def signup(req: SignupRequest):
 
 
 @app.post("/api/py/auth/login")
-def login(req: LoginRequest):
+def login(req: LoginRequest, response: Response):
     email = auth.normalize_email(req.email)
     user = db.get_user(email)
     if not user or not auth.verify_password(req.password or "", user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     token = auth.create_session_token(email=user["email"], name=user["name"])
+    _set_auth_cookie(response, token)
     history = db.get_user_history(user["email"])
     return {
         "token": token,
@@ -127,9 +160,18 @@ def login(req: LoginRequest):
     }
 
 
+@app.post("/api/py/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(key=_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
 @app.get("/api/py/auth/me")
-def get_me(authorization: Optional[str] = Header(default=None)):
-    payload = _require_user(authorization)
+def get_me(
+    authorization: Optional[str] = Header(default=None),
+    sp_session: Optional[str] = Cookie(default=None),
+):
+    payload = _require_user(authorization, sp_session)
     history = db.get_user_history(payload["email"])
     return {
         "user": {"email": payload["email"], "name": payload.get("name", payload["email"])},
@@ -175,10 +217,12 @@ def get_all_problems():
 def get_random_problem(
     req: RandomProblemRequest,
     authorization: Optional[str] = Header(default=None),
+    sp_session: Optional[str] = Cookie(default=None),
 ):
     excluded = list(req.exclude_ids or [])
-    if authorization and authorization.lower().startswith("bearer "):
-        payload = auth.verify_session_token(authorization.split(" ", 1)[1].strip())
+    tok = _extract_token(authorization, sp_session)
+    if tok:
+        payload = auth.verify_session_token(tok)
         if payload and payload.get("email"):
             history = db.get_user_history(payload["email"])
             excluded = sorted(set(excluded) | set(history.get("attempted_problem_ids", [])))
@@ -198,8 +242,9 @@ def get_problem_by_id(problem_id: str):
 def submit_session(
     req: SubmitSessionRequest,
     authorization: Optional[str] = Header(default=None),
+    sp_session: Optional[str] = Cookie(default=None),
 ):
-    user = _require_user(authorization)
+    user = _require_user(authorization, sp_session)
     prob = problems.PROBLEM_MAP.get(req.problem_id)
     if not prob:
         raise HTTPException(status_code=404, detail="Problem not found")
