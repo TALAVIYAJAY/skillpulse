@@ -120,12 +120,12 @@ export function FaceMeshPanel({
     let lastTurnMs = 0;
     let lastSecondFaceMs = 0;
     let wasBlinking = false;
-    // Auto-calibrate resting neutral (yaw, pitch) from first ~8 frames
+    // Auto-calibrate resting neutral (yaw, pitch) from first ~6 frames
     const calibYaw: number[] = [];
     const calibPitch: number[] = [];
     let baseYaw: number | null = null;
     let basePitch: number | null = null;
-    // Require sustained >= 2.5s continuously away before logging a head turn event
+    // Require sustained >= 1.0s away before logging a directional head-turn event
     let awayStartMs: number | null = null;
     let awayLoggedForHold = false;
 
@@ -307,7 +307,7 @@ export function FaceMeshPanel({
                     if (awayStartMs === null) {
                       awayStartMs = nowMs;
                       awayLoggedForHold = false;
-                    } else if (!awayLoggedForHold && nowMs - awayStartMs >= 2500) {
+                    } else if (!awayLoggedForHold && nowMs - awayStartMs >= 1000) {
                       headTurnSpike = true;
                       awayLoggedForHold = true;
                       lastTurnMs = nowMs;
@@ -329,7 +329,7 @@ export function FaceMeshPanel({
                       if (baseYaw === null || basePitch === null) {
                         calibYaw.push(rawYaw);
                         calibPitch.push(rawPitch);
-                        if (calibYaw.length >= 8) {
+                        if (calibYaw.length >= 6) {
                           baseYaw =
                             calibYaw.reduce((a, b) => a + b, 0) / calibYaw.length;
                           basePitch =
@@ -343,10 +343,10 @@ export function FaceMeshPanel({
 
                         const absY = Math.abs(yawDelta);
                         const absP = Math.abs(pitchDelta);
-                        // Widen thresholds to ignore normal screen reading & keyboard glances
-                        if (absY > 26 || absP > 22) {
+                        // Balanced thresholds: ignores tiny glances, catches real L/R/U/D turns
+                        if (absY > 15 || absP > 13) {
                           offscreenSecDelta = dtSec;
-                          if (absP >= absY && absP > 22) {
+                          if (absP >= absY && absP > 13) {
                             direction = pitchDelta > 0 ? "DOWN" : "UP";
                           } else {
                             direction = yawDelta > 0 ? "RIGHT" : "LEFT";
@@ -354,7 +354,7 @@ export function FaceMeshPanel({
                           if (awayStartMs === null) {
                             awayStartMs = nowMs;
                             awayLoggedForHold = false;
-                          } else if (!awayLoggedForHold && nowMs - awayStartMs >= 2500) {
+                          } else if (!awayLoggedForHold && nowMs - awayStartMs >= 1000) {
                             headTurnSpike = true;
                             awayLoggedForHold = true;
                             lastTurnMs = nowMs;
