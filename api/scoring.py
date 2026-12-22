@@ -85,16 +85,18 @@ def compute_trust_card(
 
     total_score = max(0, min(100, correctness_score + defense_score + integrity_score))
 
-    # Hard non-cheating / integrity triggers
+    # Strict non-cheating / integrity triggers (any single violation fails Integrity)
     hard_flags: List[str] = []
     if second_face_events >= 1:
         hard_flags.append(f"Second face detected ({second_face_events}x)")
-    if paste_bursts >= 2:
-        hard_flags.append(f"Repeated large pastes ({paste_bursts}x)")
-    if tab_switches >= 3:
-        hard_flags.append(f"Excessive tab switches ({tab_switches}x)")
-    if offscreen_sec >= 20.0:
+    if tab_switches >= 1:
+        hard_flags.append(f"Tab switch during exam ({tab_switches}x)")
+    if paste_bursts >= 1:
+        hard_flags.append(f"Large paste detected ({paste_bursts}x, max {max_paste_chars} chars)")
+    if offscreen_sec >= 10.0:
         hard_flags.append(f"Prolonged off-screen gaze ({offscreen_sec:.1f}s)")
+    if head_turn_spikes >= 5:
+        hard_flags.append(f"Repeated head turns ({head_turn_spikes}x)")
 
     ai_flagged = bool((integrity_review or {}).get("cheating_detected", False))
     cheating_flagged = bool(hard_flags) or ai_flagged

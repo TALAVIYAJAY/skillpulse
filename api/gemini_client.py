@@ -451,16 +451,18 @@ def assess_integrity(
     second_face = int(cues.get("second_face_events", 0) or 0)
     irreg_log = cues.get("irregularity_log") or []
 
-    # Deterministic hard fallback first (also protects against free-tier quota limits).
+    # Strict hard triggers — even 1 tab switch, large paste, or 2nd face fails Integrity.
     hard_flags: List[str] = []
     if second_face >= 1:
         hard_flags.append(f"second face detected in frame ({second_face}x)")
-    if paste_bursts >= 2:
-        hard_flags.append(f"repeated large pastes ({paste_bursts}x)")
-    if tab_switches >= 3:
-        hard_flags.append(f"multiple tab switches ({tab_switches}x)")
-    if offscreen_sec >= 20.0:
+    if tab_switches >= 1:
+        hard_flags.append(f"tab switch during exam ({tab_switches}x)")
+    if paste_bursts >= 1:
+        hard_flags.append(f"large paste detected ({paste_bursts}x)")
+    if offscreen_sec >= 10.0:
         hard_flags.append(f"prolonged off-screen gaze ({offscreen_sec:.1f}s)")
+    if int(cues.get("head_turn_spikes", 0) or 0) >= 5:
+        hard_flags.append(f"repeated head turns ({cues.get('head_turn_spikes')}x)")
 
     if hard_flags:
         return {

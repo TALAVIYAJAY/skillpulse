@@ -138,6 +138,25 @@ def main() -> int:
         str(cheating_perfect),
     )
 
+    tab_switch_perfect = scoring.compute_trust_card(
+        public_passed=3,
+        public_total=3,
+        hidden_passed=3,
+        hidden_total=3,
+        cues={"tab_switches": 1, "large_paste_count": 0, "offscreen_gaze_sec": 0, "second_face_events": 0},
+        concept_checks=[
+            {"concept": "Core Logic (MCQ)", "status": "verified"},
+            {"concept": "Edge Cases (Multi-Select)", "status": "verified"},
+            {"concept": "Code Ownership (Text)", "status": "verified"},
+        ],
+        submitted_code="function twoSum(nums,t){const m=new Map();for(let i=0;i<nums.length;i++){if(m.has(t-nums[i]))return[m.get(t-nums[i]),i];m.set(nums[i],i);}return[];}",
+    )
+    check(
+        "Perfect score + 1 tab switch -> HARD FAIL verdict",
+        tab_switch_perfect["verdict"] == "FAIL" and tab_switch_perfect["cheating_flagged"] is True,
+        str(tab_switch_perfect),
+    )
+
     # Neutral language invariant
     all_reasons = " ".join(empty_submission["reasons"] + honest["reasons"] + bulk_paste["reasons"]).lower()
     check("Neutral language invariant (no 'cheater'/'fake')", "cheater" not in all_reasons and "fake" not in all_reasons)
