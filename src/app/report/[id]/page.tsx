@@ -352,7 +352,14 @@ export default function ReportPage() {
                           : "bg-rose-500/15 text-rose-300"
                       }`}
                     >
-                      {item.status.replace("_", " ")} · {item.score}/100
+                      {item.status === "verified"
+                        ? "Attempted · Correct"
+                        : item.status === "needs_clarity"
+                        ? "Attempted · Partial"
+                        : item.answer && item.answer !== "(No selection)"
+                        ? "Attempted · Incorrect"
+                        : "Not Attempted"}{" "}
+                      · {item.score}/100
                     </span>
                   </div>
                   <p className="font-medium text-white">Q: {item.question}</p>

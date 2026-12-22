@@ -634,6 +634,24 @@ export default function AssessPage() {
     );
   }
 
+  const formatConceptLabel = (
+    status: string,
+    score: number,
+    concept?: string
+  ) => {
+    const answered = concept
+      ? qaTranscript.some(
+          (q) =>
+            q.concept === concept &&
+            q.answer !== "(No selection)" &&
+            q.answer.trim() !== ""
+        )
+      : score > 0;
+    if (status === "verified") return "Attempted · Correct";
+    if (status === "needs_clarity") return "Attempted · Partial";
+    return answered ? "Attempted · Incorrect" : "Not Attempted";
+  };
+
   return (
     <main className="min-h-screen bg-[#090d16] px-4 py-6 sm:px-6">
       <div className="mx-auto max-w-7xl">
@@ -1134,8 +1152,8 @@ export default function AssessPage() {
                         className={`rounded-lg border px-2.5 py-2 text-[11px] ${cls}`}
                       >
                         <div className="font-medium">{c.concept}</div>
-                        <div className="mt-0.5 capitalize opacity-80">
-                          {c.status.replace("_", " ")}
+                        <div className="mt-0.5 opacity-90">
+                          {formatConceptLabel(c.status, c.score, c.concept)}
                           {c.score > 0 ? ` · ${c.score}` : ""}
                         </div>
                       </div>
@@ -1290,7 +1308,14 @@ export default function AssessPage() {
                               : "bg-rose-500/15 text-rose-300"
                           }`}
                         >
-                          {item.status.replace("_", " ")} · {item.score}
+                          {item.status === "verified"
+                            ? "Attempted · Correct"
+                            : item.status === "needs_clarity"
+                            ? "Attempted · Partial"
+                            : item.answer && item.answer !== "(No selection)"
+                            ? "Attempted · Incorrect"
+                            : "Not Attempted"}{" "}
+                          · {item.score}
                         </span>
                       </div>
                       <p className="mt-1.5 text-slate-400">{item.feedback}</p>
