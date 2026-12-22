@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  ArrowRight,
   CheckCircle2,
   Code2,
   Database,
@@ -14,11 +16,27 @@ import {
 
 interface HealthResponse {
   status: string;
-  service: string;
-  timestamp: string;
+  problem_count?: number;
   env: {
     gemini_configured: boolean;
     database_configured: boolean;
+  };
+}
+
+interface SessionSummary {
+  id: string;
+  candidate_label: string;
+  problem_title: string;
+  track: string;
+  public_passed: number;
+  public_total: number;
+  hidden_passed: number;
+  hidden_total: number;
+  is_demo?: boolean;
+  trust_card?: {
+    total_score: number;
+    level: string;
+    level_code: string;
   };
 }
 
@@ -33,153 +51,237 @@ function StatusPill({
 }) {
   if (loading) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/70 px-3 py-1 text-xs text-slate-300">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-        Checking...
+      <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/70 px-2.5 py-0.5 text-[11px] text-slate-300">
+        <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
+        Checking
       </span>
     );
   }
   return ok ? (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-      <CheckCircle2 className="h-3.5 w-3.5" />
+    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+      <CheckCircle2 className="h-3 w-3" />
       {label}
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-      <XCircle className="h-3.5 w-3.5" />
-      Not configured
+    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+      <XCircle className="h-3 w-3" />
+      Fallback
     </span>
   );
 }
 
 export default function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/py/health", { cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as HealthResponse;
-      })
-      .then((data) => {
-        if (active) setHealth(data);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : "Failed to reach API");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    Promise.all([
+      fetch("/api/py/health", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch("/api/py/sessions?limit=6", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([h, s]) => {
+      if (!active) return;
+      if (h) setHealth(h as HealthResponse);
+      if (s?.sessions) setSessions(s.sessions as SessionSummary[]);
+      setLoading(false);
+    });
     return () => {
       active = false;
     };
   }, []);
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.12),_transparent_55%)] px-6 py-16">
-      <div className="mx-auto max-w-4xl">
+    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.14),_transparent_55%)] px-6 py-14">
+      <div className="mx-auto max-w-5xl">
+        {/* Hero */}
         <header className="mb-12 text-center">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs font-medium tracking-wide text-sky-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            Next.js + FastAPI Deployment Active
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs font-medium text-sky-300">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Zero-Storage Proof of Work · No Repo or NDA Required
           </div>
-          <h1 className="text-4xl font-bold tracking-tight text-white sm:text-5xl">
+          <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
             Skill<span className="text-sky-400">Pulse</span>
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-base text-slate-400 sm:text-lg">
             Passing hidden tests isn&apos;t enough. Verify real engineering
-            ownership with randomized practical challenges, zero-storage local
-            attention cues, code replay timelines, and voice AI concept defense.
+            ownership with randomized practical challenges, local client-side
+            attention cues, code replay timelines, and a free voice AI concept
+            defense.
           </p>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/assess"
+              className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-6 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400"
+            >
+              Start Live Assessment
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              href="/report/demo-strong-ownership"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-medium text-slate-200 transition hover:bg-slate-800"
+            >
+              View Sample Trust Card
+            </Link>
+          </div>
         </header>
 
-        <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-2xl backdrop-blur">
-          <div className="mb-4 flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
-            <div>
-              <h2 className="text-base font-semibold text-white">
-                System Health Check
-              </h2>
-              <p className="text-xs text-slate-400">
-                Live verification of frontend → FastAPI (<code>/api/py/health</code>)
-              </p>
-            </div>
-            <StatusPill
-              loading={loading}
-              ok={Boolean(health && health.status === "ok")}
-              label="FastAPI Online"
-            />
+        {/* Feature Cards */}
+        <section className="mb-10 grid gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <Code2 className="mb-3 h-5 w-5 text-sky-400" />
+            <h2 className="text-sm font-semibold text-white">
+              8 Practical Challenges
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+              Random unseen picker with fresh randomized hidden tests executed
+              safely in an isolated browser Web Worker.
+            </p>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-sm text-slate-200">
-                <Sparkles className="h-4 w-4 text-sky-400" />
-                Gemini API Key
-              </div>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <ShieldCheck className="mb-3 h-5 w-5 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-white">
+              Zero-Biometric Privacy
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+              Optional MediaPipe face-mesh runs strictly in-browser. Zero video,
+              images, or screen recordings are ever uploaded.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <Mic className="mb-3 h-5 w-5 text-violet-400" />
+            <h2 className="text-sm font-semibold text-white">
+              Rate-Limit-Proof Voice Defense
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+              Gemini Flash REST + TTS with automatic browser speech fallback
+              highlights your exact code lines and verifies mastery.
+            </p>
+          </div>
+        </section>
+
+        {/* Seeded Demo Reports & Recent Sessions */}
+        <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                Recruiter Trust Cards (1-Click Examples &amp; Recent Runs)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Neutral, evidence-first reports with interactive Code Replay
+                timelines and ATS JSON export.
+              </p>
+            </div>
+          </div>
+
+          {sessions.length === 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Link
+                href="/report/demo-strong-ownership"
+                className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
+              >
+                <div className="text-xs font-semibold text-emerald-300">
+                  Strong Evidence · 95/100
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  Demo Candidate A — Sliding-Window Rate Limiter
+                </div>
+              </Link>
+              <Link
+                href="/report/demo-followup-paste"
+                className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-amber-500/40"
+              >
+                <div className="text-xs font-semibold text-amber-300">
+                  Follow-Up Recommended · 68/100
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  Demo Candidate B — TTL Cache Operation Replay
+                </div>
+              </Link>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {sessions.map((s) => {
+                const code = s.trust_card?.level_code || "followup";
+                const cls =
+                  code === "strong"
+                    ? "text-emerald-300"
+                    : code === "followup"
+                    ? "text-amber-300"
+                    : "text-rose-300";
+                return (
+                  <Link
+                    key={s.id}
+                    href={`/report/${s.id}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
+                  >
+                    <div>
+                      <div className={`text-[11px] font-semibold ${cls}`}>
+                        {s.trust_card?.level || "Reviewed"} ·{" "}
+                        {s.trust_card?.total_score ?? 0}/100
+                        {s.is_demo ? " · Seeded Example" : ""}
+                      </div>
+                      <div className="mt-0.5 text-sm font-semibold text-white">
+                        {s.candidate_label}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-400">
+                        {s.problem_title} · Hidden {s.hidden_passed}/
+                        {s.hidden_total}
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* System Status Bar */}
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/50 px-4 py-3 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+              API:
+              <StatusPill
+                loading={loading}
+                ok={Boolean(health?.status === "ok")}
+                label={`Online (${health?.problem_count ?? 8} tasks)`}
+              />
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              Gemini:
               <StatusPill
                 loading={loading}
                 ok={Boolean(health?.env.gemini_configured)}
                 label="Configured"
               />
-            </div>
-
-            <div className="flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-sm text-slate-200">
-                <Database className="h-4 w-4 text-sky-400" />
-                Neon Postgres (DATABASE_URL)
-              </div>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5 text-sky-400" />
+              Neon DB:
               <StatusPill
                 loading={loading}
                 ok={Boolean(health?.env.database_configured)}
                 label="Connected"
               />
-            </div>
+            </span>
           </div>
 
-          {error && (
-            <p className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-              API check warning: {error}
-            </p>
-          )}
-        </section>
-
-        <section className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-            <Code2 className="mb-3 h-5 w-5 text-sky-400" />
-            <h3 className="text-sm font-semibold text-white">
-              Practical Challenges
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Randomized real-world coding tasks with sandboxed browser hidden
-              tests — no repo access or NDAs required.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-            <ShieldCheck className="mb-3 h-5 w-5 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-white">
-              Zero-Storage Privacy
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Client-side face-mesh cues and a lightweight code replay timeline.
-              No raw video or biometrics ever leave the browser.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-            <Mic className="mb-3 h-5 w-5 text-violet-400" />
-            <h3 className="text-sm font-semibold text-white">
-              Voice Concept Defense
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Targeted follow-up questions tied to the candidate&apos;s exact
-              code lines to verify real understanding.
-            </p>
+          <div className="flex items-center gap-4">
+            <Link href="/privacy" className="hover:text-white">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-white">
+              Terms
+            </Link>
           </div>
         </section>
       </div>

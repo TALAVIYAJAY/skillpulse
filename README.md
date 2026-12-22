@@ -1,13 +1,50 @@
 # SkillPulse
 
-*Passing hidden tests isn't enough. SkillPulse verifies a candidate actually understands the code they wrote using randomized practical challenges, zero-storage local attention cues, a lightweight code replay timeline, and a voice AI concept defense.*
+*Passing hidden tests isn't enough. **SkillPulse** verifies a candidate actually understands the code they wrote using randomized practical challenges, zero-storage local attention cues, a lightweight code replay timeline, and a free, rate-limit-proof voice AI concept defense.*
 
-## Architecture
-- **Frontend:** Next.js (App Router) + TypeScript + Tailwind CSS + CodeMirror 6
-- **Hidden Tests:** Sandboxed browser Web Worker (zero backend `exec()`)
-- **Privacy-First Signals:** Client-side MediaPipe `FaceLandmarker` (WASM) + activity/code replay timeline (zero video/biometrics stored)
-- **Voice AI Defense:** Gemini Flash REST (multi-model fallback) + Gemini TTS REST with automatic browser Web Speech API fallback
-- **Backend & DB:** FastAPI (`/api/py/*`) + Neon Serverless Postgres on a single Vercel deployment
+## Core Features
+- **8 Practical Micro-Problems (4 Tracks):** *Backend Logic*, *Data & Logs*, *Find & Fix the Bug*, and *Practical Algorithms* — zero GitHub OAuth or private-repo access needed.
+- **Random Unseen Picker + Randomized Hidden Tests:** Every session picks an unseen problem and generates fresh randomized hidden edge-case inputs executed safely inside an isolated browser **Web Worker** (never `exec()` on the server).
+- **Zero-Storage Local Attention Mesh:** Optional client-side **MediaPipe `FaceLandmarker` (WASM)** draws live face-mesh dots and emits only numeric cues (`offscreen_gaze_sec`, `head_turn_spikes`, `second_face_events`). Zero video, images, or landmarks leave the browser.
+- **Lightweight Code Replay Timeline:** Captures ~5–15 KB JSON edit snapshots and timestamped events (`paste_burst`, `tab_switch`, `test_failed`, `test_passed`) instead of invasive screen recording.
+- **Free, Rate-Limit-Proof Voice Concept Defense:**
+  - **0 AI calls while coding.**
+  - 1 **Gemini Flash REST** call (multi-model fallback + deterministic fallback) generates 4 line-linked questions triggered by both the candidate's code and numeric session cues.
+  - Natural spoken Q&A via **Gemini TTS REST** with instant fallback to browser `speechSynthesis`, plus free browser `SpeechRecognition` mic input and editable text box.
+- **Neutral Recruiter Trust Card (`/report/[id]`):** Persisted in **Neon Serverless Postgres** with transparent 0–100 component scores, plain-English evidence statements (never calling anyone a "cheater" or "fake"), interactive Code Replay scrubber, shareable link, and ATS JSON export (`GET /api/py/sessions/{id}/export`).
+- **Privacy & Terms:** Live `/privacy` and `/terms` routes documenting zero-biometric storage.
 
-## Status
-Initial repository scaffolded. Application code coming next.
+## Stack
+- **Frontend:** Next.js 14 (App Router) + TypeScript + Tailwind CSS + MediaPipe Tasks Vision (WASM)
+- **Backend:** FastAPI (`/api/py/*`) + `google-genai` REST + `psycopg2-binary`
+- **Database:** Neon Serverless Postgres (auto-migrating + 2 seeded example reports)
+- **Deployment:** Single unified Vercel project (`vercel.json`)
+
+## API Endpoints
+| Method | Route | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/py/health` | Health check + env readiness |
+| `GET` | `/api/py/problems` | List curated challenge bank |
+| `POST` | `/api/py/problems/random` | Pick unseen random challenge + fresh hidden tests |
+| `POST` | `/api/py/sessions/submit` | Save attempt & generate line-linked defense plan |
+| `POST` | `/api/py/sessions/{id}/answer` | Evaluate defense answer & update Trust Card |
+| `POST` | `/api/py/sessions/{id}/finalize` | Finalize and persist Trust Card score |
+| `POST` | `/api/py/tts` | Optional Gemini TTS audio with browser fallback |
+| `GET` | `/api/py/sessions` | List seeded demo & recent sessions |
+| `GET` | `/api/py/sessions/{id}` | Full Recruiter Trust Card + Code Replay data |
+| `GET` | `/api/py/sessions/{id}/export` | Clean ATS / DevSpot JSON export |
+
+## Verification
+```powershell
+# Automated evaluation suite
+python evals/run_evals.py
+
+# Production build check
+npm run build
+```
+
+Latest automated eval result: **`19 passed, 0 failed`**.
+
+## Environment Variables
+- `GEMINI_API_KEY` — Google AI Studio free-tier key (server-side only)
+- `DATABASE_URL` — Neon Serverless Postgres URL (auto-injected by Vercel Storage)
