@@ -141,78 +141,66 @@ def _fallback_defense_plan(
     }
 
 
-def generate_defense_plan(
+def _build_text_question(
     problem: Dict[str, Any],
     code: str,
-    public_passed: int,
-    public_total: int,
-    hidden_passed: int,
-    hidden_total: int,
     cues: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Single Gemini REST call comparing candidate code against the real reference solution."""
+    """Generate the single 60-second targeted text question (Gemini + deterministic fallback)."""
+    total_lines = max(1, len(code.splitlines()))
+    mid_start = max(1, min(total_lines, 2))
+    mid_end = min(total_lines, max(mid_start, min(8, total_lines)))
+    paste_bursts = int(cues.get("large_paste_count", 0) or 0)
+    offscreen = float(cues.get("offscreen_gaze_sec", 0) or 0)
+
+    if paste_bursts > 0:
+        fallback_q = (
+            f"We noticed a large paste event during '{problem['title']}'. "
+            f"In your own words, explain how lines {mid_start}–{mid_end} work and their time complexity."
+        )
+    elif offscreen >= 6:
+        fallback_q = (
+            f"In your own words, trace how your '{problem['title']}' solution handles edge cases "
+            f"and explain why you chose this approach on lines {mid_start}–{mid_end}."
+        )
+    else:
+        fallback_q = (
+            f"Explain your '{problem['title']}' approach in 2–3 sentences: what data structure you used, "
+            "its time/space complexity, and one edge case."
+        )
+
+    fallback = {
+        "source": "deterministic-fallback",
+        "model": "rule-based",
+        "question": {
+            "id": "q3",
+            "type": "text",
+            "concept": "Code Ownership (Text)",
+            "time_limit_sec": 60,
+            "line_start": mid_start,
+            "line_end": mid_end,
+            "question": fallback_q,
+            "what_to_listen_for": "Accurate trace matching the actual problem, data structure, and Big-O complexity.",
+        },
+    }
+
     api_key = _get_api_key()
     if not api_key:
-        return _fallback_defense_plan(problem["title"], code, cues)
+        return fallback
 
-    reference_solution = problem.get("reference_solution", "")
-    irregularities = cues.get("irregularity_log") or []
-    irreg_text = "\n".join(f"- {entry}" for entry in irregularities[:10]) if irregularities else "None recorded"
-
-    prompt = f"""You are a sharp, fair senior engineer running a brief post-coding concept defense.
-Verify the candidate truly understands both the problem AND the exact code they submitted.
-
-Problem: {problem['title']} ({problem['track']})
-Public tests passed: {public_passed}/{public_total}
-Hidden tests passed: {hidden_passed}/{hidden_total}
-Live irregularity events (local browser only, zero video stored):
+    irreg = cues.get("irregularity_log") or []
+    irreg_text = "\n".join(f"- {e}" for e in irreg[:8]) if irreg else "None recorded"
+    prompt = f"""Write ONE concise technical defense question (under 32 words) for a 60-second typed answer.
+Problem: {problem['title']}
+Irregularity cues:
 {irreg_text}
-Numeric summary: pastes={cues.get('large_paste_count', 0)}, tab_switches={cues.get('tab_switches', 0)}, offscreen_sec={cues.get('offscreen_gaze_sec', 0)}, second_face={cues.get('second_face_events', 0)}
-
-Reference solution (for your grading context — NEVER reveal it to the candidate!):
-{reference_solution}
-
-Candidate submitted code (numbered lines):
+Reference solution:
+{problem.get('reference_solution', '')}
+Candidate code:
 {_numbered_code(code)}
 
-Return ONLY valid JSON with this exact shape:
-{{
-  "questions": [
-    {{
-      "id": "q1",
-      "concept": "Core Logic",
-      "line_start": 1,
-      "line_end": 6,
-      "question": "Short spoken question referencing their code (or asking how they would solve it if code is empty/broken).",
-      "what_to_listen_for": "Specific detail from the problem & reference solution"
-    }},
-    {{
-      "id": "q2",
-      "concept": "Time & Space Complexity",
-      "line_start": 1,
-      "line_end": 10,
-      "question": "...",
-      "what_to_listen_for": "..."
-    }},
-    {{
-      "id": "q3",
-      "concept": "Edge Cases",
-      "line_start": 1,
-      "line_end": 10,
-      "question": "...",
-      "what_to_listen_for": "..."
-    }},
-    {{
-      "id": "q4",
-      "concept": "Authenticity Check",
-      "line_start": 1,
-      "line_end": 10,
-      "question": "If any paste/tab/gaze/second_face irregularity occurred, politely ask them to explain that specific moment/block in their own words. Otherwise ask a concise 'what if' edge twist.",
-      "what_to_listen_for": "..."
-    }}
-  ]
-}}
-Keep every question under 30 words so it sounds natural spoken aloud."""
+Return ONLY valid JSON:
+{{"line_start": 1, "line_end": 6, "question": "...", "what_to_listen_for": "..."}}"""
 
     try:
         from google import genai
@@ -222,18 +210,50 @@ Keep every question under 30 words so it sounds natural spoken aloud."""
             try:
                 resp = client.models.generate_content(model=model, contents=prompt)
                 parsed = _extract_json(getattr(resp, "text", "") or "")
-                if parsed and isinstance(parsed.get("questions"), list) and len(parsed["questions"]) >= 3:
+                if parsed and parsed.get("question"):
                     return {
                         "source": "gemini",
                         "model": model,
-                        "questions": parsed["questions"][:4],
+                        "question": {
+                            "id": "q3",
+                            "type": "text",
+                            "concept": "Code Ownership (Text)",
+                            "time_limit_sec": 60,
+                            "line_start": max(1, int(parsed.get("line_start", mid_start))),
+                            "line_end": min(total_lines, max(1, int(parsed.get("line_end", mid_end)))),
+                            "question": str(parsed["question"]).strip(),
+                            "what_to_listen_for": str(parsed.get("what_to_listen_for", "")).strip(),
+                        },
                     }
             except Exception:
                 continue
     except Exception:
         pass
+    return fallback
 
-    return _fallback_defense_plan(problem["title"], code, cues)
+
+def generate_defense_plan(
+    problem: Dict[str, Any],
+    code: str,
+    public_passed: int,
+    public_total: int,
+    hidden_passed: int,
+    hidden_total: int,
+    cues: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build exact 2-minute Concept Defense:
+    - Q1 (30s): Single-Choice MCQ (deterministic grading)
+    - Q2 (30s): Multi-Select MCQ (deterministic grading)
+    - Q3 (60s): Short Text Defense (Gemini + reference solution grading)
+    """
+    mcqs = problem.get("defense_mcqs") or []
+    q3_bundle = _build_text_question(problem, code, cues)
+    questions = [dict(q) for q in mcqs] + [q3_bundle["question"]]
+    return {
+        "source": q3_bundle["source"],
+        "model": q3_bundle["model"],
+        "questions": questions,
+    }
 
 
 def _fallback_evaluate_answer(answer: str, concept: str) -> Dict[str, Any]:
@@ -270,14 +290,67 @@ def _fallback_evaluate_answer(answer: str, concept: str) -> Dict[str, Any]:
     }
 
 
+def evaluate_mcq_answer(
+    question: Dict[str, Any],
+    selected_indices: List[int],
+) -> Dict[str, Any]:
+    """Deterministic, 100% accurate grading for single-choice and multi-select MCQs."""
+    correct_set = set(int(i) for i in (question.get("correct_indices") or []))
+    chosen_set = set(int(i) for i in (selected_indices or []))
+    explanation = str(question.get("explanation", "")).strip()
+
+    if not chosen_set:
+        return {
+            "source": "deterministic-mcq",
+            "status": "unverified",
+            "score": 0,
+            "feedback": "No option selected before time expired. " + explanation,
+            "follow_up": "",
+        }
+
+    if chosen_set == correct_set:
+        return {
+            "source": "deterministic-mcq",
+            "status": "verified",
+            "score": 100,
+            "feedback": "Correct! " + explanation,
+            "follow_up": "",
+        }
+
+    if question.get("type") == "multi_mcq" and chosen_set & correct_set:
+        wrong_picks = len(chosen_set - correct_set)
+        hits = len(chosen_set & correct_set)
+        if hits >= 1 and wrong_picks <= 1:
+            score = max(30, round((hits / max(1, len(correct_set))) * 80) - wrong_picks * 20)
+            return {
+                "source": "deterministic-mcq",
+                "status": "needs_clarity",
+                "score": score,
+                "feedback": "Partially correct. " + explanation,
+                "follow_up": "",
+            }
+
+    return {
+        "source": "deterministic-mcq",
+        "status": "unverified",
+        "score": 0,
+        "feedback": "Incorrect selection. " + explanation,
+        "follow_up": "",
+    }
+
+
 def evaluate_defense_answer(
     problem_title: str,
     code: str,
     question: Dict[str, Any],
     answer: str,
     reference_solution: str = "",
+    selected_indices: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    """Evaluate a spoken/typed defense answer strictly against the problem & reference solution."""
+    """Grade MCQ deterministically or text answer strictly against the reference solution."""
+    if question.get("type") in ("single_mcq", "multi_mcq"):
+        return evaluate_mcq_answer(question, selected_indices or [])
+
     api_key = _get_api_key()
     concept = str(question.get("concept", "Core Logic"))
     if not api_key or len(answer.strip()) < 3:

@@ -67,7 +67,8 @@ class SubmitSessionRequest(BaseModel):
 
 class AnswerRequest(BaseModel):
     question_id: str
-    answer: str
+    answer: str = ""
+    selected_indices: Optional[List[int]] = None
 
 
 class TtsRequest(BaseModel):
@@ -333,7 +334,16 @@ def answer_question(session_id: str, req: AnswerRequest):
         question=target_q,
         answer=req.answer,
         reference_solution=prob.get("reference_solution", ""),
+        selected_indices=req.selected_indices,
     )
+
+    display_answer = req.answer.strip()[:2000]
+    if target_q.get("type") in ("single_mcq", "multi_mcq"):
+        opts = target_q.get("options") or []
+        chosen_labels = [
+            opts[i] for i in (req.selected_indices or []) if 0 <= i < len(opts)
+        ]
+        display_answer = "; ".join(chosen_labels) if chosen_labels else "(No selection)"
 
     concept_name = target_q.get("concept", "Core Logic")
     qa_list: List[Dict[str, Any]] = list(session.get("qa_transcript") or [])
@@ -341,7 +351,7 @@ def answer_question(session_id: str, req: AnswerRequest):
         "question_id": req.question_id,
         "concept": concept_name,
         "question": target_q.get("question", ""),
-        "answer": req.answer.strip()[:2000],
+        "answer": display_answer,
         "status": evaluation["status"],
         "score": evaluation["score"],
         "feedback": evaluation["feedback"],

@@ -9,10 +9,11 @@
 - **Multi-Language Sandbox (`JavaScript`, `TypeScript`, `Python 3`):** Instant isolated browser **Web Worker** for JS/TS and real **Pyodide (WASM)** for Python 3 — zero backend `exec()` risk. *(C/C++/Java are cleanly planned behind a future self-hosted Judge0/Piston adapter.)*
 - **Compulsory 478-Dot Local Face Mesh:** Client-side **MediaPipe `FaceLandmarker` (WASM)** renders the full 478-point connected wireframe, eye/iris rings, lips, and live `Yaw° / Pitch° / Blinks / Faces` HUD. Zero video frames ever leave the browser.
 - **Lightweight Code Replay Timeline:** Captures ~5–15 KB JSON edit snapshots and timestamped events (`paste_burst`, `tab_switch`, `test_failed`, `test_passed`) instead of invasive screen recording.
-- **Free, Rate-Limit-Proof Voice Concept Defense:**
-  - **0 AI calls while coding.**
-  - 1 **Gemini Flash REST** call (multi-model fallback + deterministic fallback) generates 4 line-linked questions triggered by both the candidate's code and numeric session cues.
-  - Natural spoken Q&A via **Gemini TTS REST** with instant fallback to browser `speechSynthesis`, plus free browser `SpeechRecognition` mic input and editable text box.
+- **2-Minute Timed Concept Defense (Zero Voice Flakiness):**
+  - **Q1 (`00:30`):** Single-choice MCQ (core logic / complexity — deterministic grading).
+  - **Q2 (`00:30`):** Multi-select MCQ (edge cases — deterministic grading).
+  - **Q3 (`01:00`):** Short written explanation linked to exact code lines and camera/paste irregularities (Gemini Flash + reference-solution grading with fallback).
+- **Hard `PASS` / `FAIL` Verdict Gate:** Requires **BOTH** minimum score (`>= 70/100` + hidden tests passed) **AND** non-cheating integrity review (hard camera/paste triggers + Gemini AI log review). Even `100/100` code produces `FAIL` if cheating is flagged.
 - **Neutral Recruiter Trust Card (`/report/[id]`):** Persisted in **Neon Serverless Postgres** with transparent 0–100 component scores, plain-English evidence statements (never calling anyone a "cheater" or "fake"), interactive Code Replay scrubber, shareable link, and ATS JSON export (`GET /api/py/sessions/{id}/export`).
 - **Privacy & Terms:** Live `/privacy` and `/terms` routes documenting zero-biometric storage.
 
@@ -45,7 +46,7 @@ python evals/run_evals.py
 npm run build
 ```
 
-Latest automated eval result: **`22 passed, 0 failed`**.
+Latest automated eval result: **`26 passed, 0 failed`**.
 
 ## Environment Variables
 - `GEMINI_API_KEY` — Google AI Studio free-tier key (server-side only)

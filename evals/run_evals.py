@@ -157,9 +157,32 @@ def main() -> int:
     wav_bytes = base64.b64decode(wav_b64)
     check("PCM->WAV produces valid RIFF/WAVE header", wav_bytes[:4] == b"RIFF" and wav_bytes[8:12] == b"WAVE")
 
-    # 5. Evaluator fallback
+    # 5. Evaluator fallback & deterministic MCQ grading
     ev_weak = gemini_client._fallback_evaluate_answer("idk", "Core Logic")
     check("Weak answer marked unverified with score 0", ev_weak["status"] == "unverified" and ev_weak["score"] == 0)
+
+    sample_mcq = problems.PROBLEMS[0]["defense_mcqs"][0]
+    mcq_ok = gemini_client.evaluate_mcq_answer(sample_mcq, [0])
+    mcq_bad = gemini_client.evaluate_mcq_answer(sample_mcq, [2])
+    check("Single MCQ deterministic pass/fail", mcq_ok["score"] == 100 and mcq_bad["score"] == 0)
+
+    sample_multi = problems.PROBLEMS[0]["defense_mcqs"][1]
+    multi_ok = gemini_client.evaluate_mcq_answer(sample_multi, sample_multi["correct_indices"])
+    multi_bad = gemini_client.evaluate_mcq_answer(sample_multi, [3])
+    check("Multi-select MCQ deterministic pass/fail", multi_ok["score"] == 100 and multi_bad["score"] == 0)
+
+    plan = gemini_client.generate_defense_plan(problems.PROBLEMS[0], "def two_sum(n,t):\n  return []", 0, 3, 0, 3, {})
+    check(
+        "Defense plan has 3 questions (30s single, 30s multi, 60s text)",
+        len(plan["questions"]) == 3
+        and plan["questions"][0]["type"] == "single_mcq"
+        and plan["questions"][0]["time_limit_sec"] == 30
+        and plan["questions"][1]["type"] == "multi_mcq"
+        and plan["questions"][1]["time_limit_sec"] == 30
+        and plan["questions"][2]["type"] == "text"
+        and plan["questions"][2]["time_limit_sec"] == 60,
+        str([q.get("type") for q in plan["questions"]]),
+    )
 
     print("=" * 40)
     print(f"RESULT: {PASSED} passed, {FAILED} failed")

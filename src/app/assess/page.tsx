@@ -10,21 +10,17 @@ import {
   Clock,
   Loader2,
   Lock,
-  Mic,
-  MicOff,
   Play,
   RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
-  Volume2,
   XCircle,
 } from "lucide-react";
 import { CodeEditor } from "@/components/CodeEditor";
 import { FaceMeshPanel } from "@/components/FaceMeshPanel";
 import { ProfileMenu } from "@/components/ProfileMenu";
 import { runTestsByLanguage } from "@/lib/test-runner";
-import { hasSpeechRecognition, speakQuestion, stopSpeaking } from "@/lib/voice";
 import type {
   AttentionCues,
   AuthUser,
@@ -96,24 +92,20 @@ export default function AssessPage() {
   const gazeLoggedRef = useRef<boolean>(false);
   const autoSubmittedRef = useRef<boolean>(false);
 
-  // Stage 2: Voice Concept Defense
+  // Stage 2: Timed Concept Defense (30s Single MCQ + 30s Multi-Select MCQ + 60s Text)
   const [submitting, setSubmitting] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [defensePlan, setDefensePlan] = useState<DefensePlan | null>(null);
   const [qIndex, setQIndex] = useState(0);
+  const [qTimeLeft, setQTimeLeft] = useState(30);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
   const [answerText, setAnswerText] = useState("");
   const [evaluating, setEvaluating] = useState(false);
   const [qaTranscript, setQaTranscript] = useState<QAEntry[]>([]);
   const [conceptChecks, setConceptChecks] = useState<ConceptCheck[]>([]);
   const [trustCard, setTrustCard] = useState<TrustCard | null>(null);
-  const [voiceSource, setVoiceSource] = useState<string>("");
-  const [listening, setListening] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const [sttSupported, setSttSupported] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const qAutoSubmittedRef = useRef<number>(-1);
 
   const pushEvent = useCallback((ev: Omit<TimelineEvent, "t">) => {
     const t = Math.max(0, Math.round((Date.now() - startMsRef.current) / 1000));
@@ -158,9 +150,6 @@ export default function AssessPage() {
 
   // Check existing cookie OR token on mount (no need to sign in again!)
   useEffect(() => {
-    const hasRecorder =
-      typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
-    setSttSupported(hasRecorder || hasSpeechRecognition());
     const savedToken = localStorage.getItem(TOKEN_KEY);
     const headers: HeadersInit = savedToken
       ? { Authorization: `Bearer ${savedToken}` }
@@ -185,15 +174,6 @@ export default function AssessPage() {
         setStage("auth");
       })
       .finally(() => setAuthChecking(false));
-
-    return () => {
-      stopSpeaking();
-      try {
-        recognitionRef.current?.stop?.();
-      } catch {
-        // ignore
-      }
-    };
   }, []);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -230,7 +210,6 @@ export default function AssessPage() {
   };
 
   const handleLogout = async () => {
-    stopSpeaking();
     try {
       await fetch("/api/py/auth/logout", {
         method: "POST",
@@ -257,7 +236,6 @@ export default function AssessPage() {
       setErrorMsg(null);
       setPublicResults(null);
       setHiddenSummary(null);
-      stopSpeaking();
       try {
         const res = await fetch("/api/py/problems/random", {
           method: "POST",
@@ -544,13 +522,11 @@ export default function AssessPage() {
       setTrustCard(data.trust_card);
       setStage("defense");
       setQIndex(0);
+      setSelectedIndices([]);
+      setAnswerText("");
+      qAutoSubmittedRef.current = -1;
+      setQTimeLeft(data.defense_plan?.questions?.[0]?.time_limit_sec || 30);
       setCameraEnabled(false);
-
-      const firstQ = data.defense_plan?.questions?.[0]?.question;
-      if (firstQ) {
-        const src = await speakQuestion(firstQ);
-        setVoiceSource(src);
-      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Submission failed.");
     } finally {
@@ -558,130 +534,41 @@ export default function AssessPage() {
     }
   };
 
-  const toggleMic = async () => {
-    // Stop active recording and transcribe via Gemini Flash STT (/api/py/stt).
-    if (listening && mediaRecorderRef.current) {
-      setListening(false);
-      mediaRecorderRef.current.stop();
-      return;
-    }
-
-    if (listening && recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-      setListening(false);
-      return;
-    }
-
-    stopSpeaking();
-    setErrorMsg(null);
-
-    if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioChunksRef.current = [];
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-        };
-
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(audioChunksRef.current, {
-            type: recorder.mimeType || "audio/webm",
-          });
-          if (blob.size < 400) return;
-          setTranscribing(true);
-          try {
-            const arrayBuf = await blob.arrayBuffer();
-            const bytes = new Uint8Array(arrayBuf);
-            let binary = "";
-            for (let i = 0; i < bytes.length; i++) {
-              binary += String.fromCharCode(bytes[i]);
-            }
-            const audio_base64 = btoa(binary);
-            const res = await fetch("/api/py/stt", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                audio_base64,
-                mime_type: blob.type || "audio/webm",
-              }),
-            });
-            const data = await res.json();
-            if (data?.ok && data?.transcript) {
-              setAnswerText((prev) =>
-                prev.trim() ? `${prev.trim()} ${data.transcript}` : data.transcript
-              );
-            } else {
-              setErrorMsg(data?.error || "Could not transcribe audio — you can also type.");
-            }
-          } catch {
-            setErrorMsg("Audio transcription failed — please type your answer.");
-          } finally {
-            setTranscribing(false);
-          }
-        };
-
-        recorder.start();
-        setListening(true);
-        return;
-      } catch {
-        // Fallback to browser SpeechRecognition if MediaRecorder fails.
-      }
-    }
-
-    const w = window as unknown as Record<string, any>;
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechRec) return;
-    const rec = new SpeechRec();
-    rec.lang = "en-US";
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript + " ";
-      }
-      setAnswerText(transcript.trim());
-    };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
-  };
-
   const activeQuestion = defensePlan?.questions?.[qIndex] || null;
   const allQuestionsAnswered =
     Boolean(defensePlan) &&
     qaTranscript.length >= (defensePlan?.questions?.length || 0);
 
-  const handleSubmitAnswer = async () => {
-    if (!sessionId || !activeQuestion || !answerText.trim()) return;
-    setEvaluating(true);
-    setErrorMsg(null);
-    if (listening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setListening(false);
+  const toggleOption = (idx: number) => {
+    if (!activeQuestion) return;
+    if (activeQuestion.type === "single_mcq") {
+      setSelectedIndices([idx]);
+    } else {
+      setSelectedIndices((prev) =>
+        prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+      );
+    }
+  };
+
+  const handleSubmitAnswer = useCallback(async (allowEmpty = false) => {
+    if (!sessionId || !activeQuestion || evaluating) return;
+    const isMcq =
+      activeQuestion.type === "single_mcq" || activeQuestion.type === "multi_mcq";
+    if (!allowEmpty) {
+      if (isMcq && selectedIndices.length === 0) return;
+      if (!isMcq && !answerText.trim()) return;
     }
 
+    setEvaluating(true);
+    setErrorMsg(null);
     try {
       const res = await fetch(`/api/py/sessions/${sessionId}/answer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question_id: activeQuestion.id,
-          answer: answerText.trim(),
+          answer: isMcq ? "" : answerText.trim(),
+          selected_indices: isMcq ? selectedIndices : undefined,
         }),
       });
       if (!res.ok) throw new Error(`Evaluation failed (HTTP ${res.status})`);
@@ -690,27 +577,43 @@ export default function AssessPage() {
       setConceptChecks(data.concept_checks);
       setTrustCard(data.trust_card);
       setAnswerText("");
+      setSelectedIndices([]);
 
       const nextIdx = qIndex + 1;
       const total = defensePlan?.questions?.length || 0;
       if (nextIdx < total) {
         setQIndex(nextIdx);
-        const nextQ = defensePlan?.questions?.[nextIdx]?.question;
-        if (nextQ) {
-          const src = await speakQuestion(nextQ);
-          setVoiceSource(src);
-        }
+        setQTimeLeft(defensePlan?.questions?.[nextIdx]?.time_limit_sec || 30);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not evaluate answer.");
     } finally {
       setEvaluating(false);
     }
-  };
+  }, [sessionId, activeQuestion, evaluating, selectedIndices, answerText, qIndex, defensePlan]);
+
+  // Per-question countdown timer (30s MCQ, 30s Multi-MCQ, 60s Text)
+  useEffect(() => {
+    if (stage !== "defense" || !activeQuestion || allQuestionsAnswered || evaluating) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setQTimeLeft((prev) => {
+        if (prev <= 1) {
+          if (qAutoSubmittedRef.current !== qIndex) {
+            qAutoSubmittedRef.current = qIndex;
+            void handleSubmitAnswer(true);
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [stage, activeQuestion, allQuestionsAnswered, evaluating, qIndex, handleSubmitAnswer]);
 
   const handleOpenReport = async () => {
     if (!sessionId) return;
-    stopSpeaking();
     await fetch(`/api/py/sessions/${sessionId}/finalize`, { method: "POST" }).catch(
       () => undefined
     );
@@ -1117,7 +1020,7 @@ export default function AssessPage() {
                     )}
                     {submitting
                       ? "Checking Hidden Tests..."
-                      : "Submit & Start Voice Defense"}
+                      : "Submit & Start Concept Defense"}
                   </button>
                 </div>
               </div>
@@ -1250,71 +1153,97 @@ export default function AssessPage() {
                       Question {qIndex + 1} of {defensePlan.questions.length} ·{" "}
                       {activeQuestion.concept}
                     </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const src = await speakQuestion(activeQuestion.question);
-                        setVoiceSource(src);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold ${
+                        qTimeLeft <= 10
+                          ? "bg-rose-500/20 text-rose-300"
+                          : qTimeLeft <= 20
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-slate-950 text-sky-300"
+                      }`}
                     >
-                      <Volume2 className="h-3.5 w-3.5 text-sky-400" />
-                      Replay Voice
-                    </button>
+                      <Clock className="h-3.5 w-3.5" />
+                      {fmtTime(qTimeLeft)}
+                    </span>
                   </div>
 
                   <p className="text-base font-medium leading-relaxed text-white">
-                    &ldquo;{activeQuestion.question}&rdquo;
+                    {activeQuestion.question}
                   </p>
-                  <p className="mt-1.5 text-[10px] text-slate-500">
-                    Planner: {defensePlan.source} ({defensePlan.model})
-                    {voiceSource ? ` · Voice: ${voiceSource}` : ""}
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {activeQuestion.type === "single_mcq"
+                      ? "Single choice · pick 1 option (30s timer)"
+                      : activeQuestion.type === "multi_mcq"
+                      ? "Multi-select · check all that apply (30s timer)"
+                      : `Short written explanation (60s timer) · Graded via ${defensePlan.source}`}
                   </p>
 
-                  <textarea
-                    value={answerText}
-                    onChange={(e) => setAnswerText(e.target.value)}
-                    rows={4}
-                    placeholder="Speak using the mic button or type your explanation here..."
-                    className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-white outline-none focus:border-sky-500"
-                  />
+                  {activeQuestion.type === "single_mcq" ||
+                  activeQuestion.type === "multi_mcq" ? (
+                    <div className="mt-4 space-y-2.5">
+                      {(activeQuestion.options || []).map((opt, idx) => {
+                        const checked = selectedIndices.includes(idx);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => toggleOption(idx)}
+                            className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm transition ${
+                              checked
+                                ? "border-sky-400 bg-sky-500/15 text-white"
+                                : "border-slate-700 bg-slate-950/80 text-slate-300 hover:border-slate-500"
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border text-[10px] ${
+                                activeQuestion.type === "single_mcq"
+                                  ? "rounded-full"
+                                  : "rounded"
+                              } ${
+                                checked
+                                  ? "border-sky-400 bg-sky-400 text-slate-950"
+                                  : "border-slate-500"
+                              }`}
+                            >
+                              {checked ? "✓" : ""}
+                            </span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <textarea
+                      value={answerText}
+                      onChange={(e) => setAnswerText(e.target.value)}
+                      rows={4}
+                      placeholder="Write a crisp 2–3 sentence explanation of your approach, complexity, and edge cases..."
+                      className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-white outline-none focus:border-sky-500"
+                    />
+                  )}
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    {sttSupported ? (
-                      <button
-                        type="button"
-                        onClick={toggleMic}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                          listening
-                            ? "border-rose-500/50 bg-rose-500/20 text-rose-200"
-                            : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                        }`}
-                      >
-                        {listening ? (
-                          <MicOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Mic className="h-3.5 w-3.5 text-sky-400" />
-                        )}
-                        {listening ? "Stop & Transcribe" : transcribing ? "Transcribing..." : "Speak Answer"}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-500">
-                        Browser speech input unavailable — type your answer
-                      </span>
-                    )}
-
+                  <div className="mt-4 flex items-center justify-end">
                     <button
                       type="button"
-                      onClick={handleSubmitAnswer}
-                      disabled={evaluating || !answerText.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                      onClick={() => void handleSubmitAnswer(false)}
+                      disabled={
+                        evaluating ||
+                        (activeQuestion.type === "text"
+                          ? !answerText.trim()
+                          : selectedIndices.length === 0)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
                     >
                       {evaluating ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <Send className="h-3.5 w-3.5" />
                       )}
-                      {evaluating ? "Evaluating..." : "Submit Answer"}
+                      {evaluating
+                        ? "Grading..."
+                        : qIndex + 1 === defensePlan.questions.length
+                        ? "Submit & Finish"
+                        : "Submit & Next"}
                     </button>
                   </div>
                 </div>

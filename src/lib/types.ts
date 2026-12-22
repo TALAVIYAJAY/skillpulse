@@ -74,10 +74,13 @@ export interface TimelineEvent {
 
 export interface DefenseQuestion {
   id: string;
+  type?: "single_mcq" | "multi_mcq" | "text";
   concept: string;
+  time_limit_sec?: number;
   line_start: number;
   line_end: number;
   question: string;
+  options?: string[];
   what_to_listen_for?: string;
 }
 
