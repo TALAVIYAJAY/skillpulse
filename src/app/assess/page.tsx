@@ -375,7 +375,7 @@ export default function AssessPage() {
           const dir = delta.direction || "AWAY";
           const note =
             dir === "MISSING"
-              ? "Face left camera frame"
+              ? "No face visible in camera"
               : dir === "DOWN"
               ? `Looked DOWN (pitch ${delta.pitchDelta ?? 0}°)`
               : dir === "UP"

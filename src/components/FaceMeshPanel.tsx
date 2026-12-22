@@ -336,7 +336,8 @@ export function FaceMeshPanel({
                             calibPitch.reduce((a, b) => a + b, 0) / calibPitch.length;
                         }
                       } else {
-                        yawDelta = Math.round(rawYaw - baseYaw);
+                        // Video is mirrored (-scale-x-100), so negate yaw to match user's real left/right
+                        yawDelta = -Math.round(rawYaw - baseYaw);
                         pitchDelta = Math.round(rawPitch - basePitch);
                         setYawDeg(yawDelta);
                         setPitchDeg(pitchDelta);
