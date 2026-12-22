@@ -120,11 +120,14 @@ export function FaceMeshPanel({
     let lastTurnMs = 0;
     let lastSecondFaceMs = 0;
     let wasBlinking = false;
-    // Auto-calibrate resting neutral (yaw, pitch) from first ~10 frames (~1.5s)
+    // Auto-calibrate resting neutral (yaw, pitch) from first ~8 frames
     const calibYaw: number[] = [];
     const calibPitch: number[] = [];
     let baseYaw: number | null = null;
     let basePitch: number | null = null;
+    // Require sustained >= 2.5s continuously away before logging a head turn event
+    let awayStartMs: number | null = null;
+    let awayLoggedForHold = false;
 
     async function start() {
       setStatus("Requesting webcam access...");
@@ -301,8 +304,12 @@ export function FaceMeshPanel({
                   if (faces.length === 0) {
                     offscreenSecDelta = dtSec;
                     direction = "MISSING";
-                    if (nowMs - lastTurnMs > 2200) {
+                    if (awayStartMs === null) {
+                      awayStartMs = nowMs;
+                      awayLoggedForHold = false;
+                    } else if (!awayLoggedForHold && nowMs - awayStartMs >= 2500) {
                       headTurnSpike = true;
+                      awayLoggedForHold = true;
                       lastTurnMs = nowMs;
                     }
                   } else {
@@ -336,17 +343,26 @@ export function FaceMeshPanel({
 
                         const absY = Math.abs(yawDelta);
                         const absP = Math.abs(pitchDelta);
-                        if (absY > 12 || absP > 9) {
+                        // Widen thresholds to ignore normal screen reading & keyboard glances
+                        if (absY > 26 || absP > 22) {
                           offscreenSecDelta = dtSec;
-                          if (absP >= absY && absP > 9) {
+                          if (absP >= absY && absP > 22) {
                             direction = pitchDelta > 0 ? "DOWN" : "UP";
                           } else {
                             direction = yawDelta > 0 ? "RIGHT" : "LEFT";
                           }
-                          if (nowMs - lastTurnMs > 2000) {
+                          if (awayStartMs === null) {
+                            awayStartMs = nowMs;
+                            awayLoggedForHold = false;
+                          } else if (!awayLoggedForHold && nowMs - awayStartMs >= 2500) {
                             headTurnSpike = true;
+                            awayLoggedForHold = true;
                             lastTurnMs = nowMs;
                           }
+                        } else {
+                          // Looking back at monitor — reset sustained hold timer
+                          awayStartMs = null;
+                          awayLoggedForHold = false;
                         }
                       }
                     }
