@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Code2,
   Database,
+  FileCheck2,
   Loader2,
+  Lock,
   LogIn,
-  Mic,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   XCircle,
@@ -33,15 +35,17 @@ interface SessionSummary {
   candidate_label: string;
   problem_title: string;
   track: string;
+  language?: string;
   public_passed: number;
   public_total: number;
   hidden_passed: number;
   hidden_total: number;
-  is_demo?: boolean;
   trust_card?: {
+    verdict?: string;
     total_score: number;
     level: string;
     level_code: string;
+    cheating_flagged?: boolean;
   };
 }
 
@@ -75,9 +79,36 @@ function StatusPill({
   );
 }
 
+const REPORT_TEMPLATES = [
+  {
+    href: "/report/demo-strong-ownership",
+    badge: "PASS · Meets Score + Integrity",
+    badgeClass: "text-emerald-300 border-emerald-500/30 bg-emerald-500/10",
+    borderClass: "hover:border-emerald-500/40",
+    title: "Strong Evidence (95/100)",
+    desc: "All hidden tests passed, concept defense verified, zero cheating flags.",
+  },
+  {
+    href: "/report/demo-fail-integrity",
+    badge: "FAIL · Integrity Violation",
+    badgeClass: "text-rose-300 border-rose-500/30 bg-rose-500/10",
+    borderClass: "hover:border-rose-500/40",
+    title: "Auto-FAIL Despite High Score (88/100)",
+    desc: "Second face, tab switch, or large paste overrides a high coding score.",
+  },
+  {
+    href: "/report/demo-followup-paste",
+    badge: "FAIL · Below Pass Threshold",
+    badgeClass: "text-amber-300 border-amber-500/30 bg-amber-500/10",
+    borderClass: "hover:border-amber-500/40",
+    title: "Weak Concept Defense (68/100)",
+    desc: "Code passed tests, but defense score fell below the 70/100 passing bar.",
+  },
+];
+
 export default function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [mySessions, setMySessions] = useState<SessionSummary[]>([]);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [attemptCount, setAttemptCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -94,9 +125,6 @@ export default function HomePage() {
       fetch("/api/py/health", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-      fetch("/api/py/sessions?limit=6", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
       fetch("/api/py/auth/me", {
         cache: "no-store",
         credentials: "include",
@@ -104,16 +132,26 @@ export default function HomePage() {
       })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-    ]).then(([h, s, me]) => {
+    ]).then(async ([h, me]) => {
       if (!active) return;
       if (h) setHealth(h as HealthResponse);
-      if (s?.sessions) setSessions(s.sessions as SessionSummary[]);
       if (me?.user) {
         setUser(me.user as AuthUser);
         setAttemptCount(Number(me.history?.attempt_count || 0));
+        const mine = await fetch("/api/py/my-sessions?limit=10", {
+          cache: "no-store",
+          credentials: "include",
+          headers: authHeaders,
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (active && mine?.sessions) {
+          setMySessions(mine.sessions as SessionSummary[]);
+        }
       }
       setLoading(false);
     });
+
     return () => {
       active = false;
     };
@@ -135,6 +173,7 @@ export default function HomePage() {
     }
     setUser(null);
     setAttemptCount(0);
+    setMySessions([]);
   };
 
   return (
@@ -168,16 +207,15 @@ export default function HomePage() {
         <header className="mb-12 text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs font-medium text-sky-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Zero-Storage Proof of Work · No Repo or NDA Required
+            Zero-Storage Proof of Work · 2-Min Code + 2-Min Defense
           </div>
           <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
             Skill<span className="text-sky-400">Pulse</span>
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-base text-slate-400 sm:text-lg">
-            Passing hidden tests isn&apos;t enough. Verify real engineering
-            ownership with randomized practical challenges, local client-side
-            attention cues, code replay timelines, and a free voice AI concept
-            defense.
+            Verify real engineering ownership with a timed Two Sum challenge,
+            local 478-point face-mesh cues, lightweight code replay, and a
+            deterministic PASS / FAIL integrity gate.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -187,12 +225,6 @@ export default function HomePage() {
             >
               Start Live Assessment
               <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
-              href="/report/demo-strong-ownership"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-medium text-slate-200 transition hover:bg-slate-800"
-            >
-              View Sample Trust Card
             </Link>
           </div>
         </header>
@@ -213,75 +245,61 @@ export default function HomePage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
             <ShieldCheck className="mb-3 h-5 w-5 text-emerald-400" />
             <h2 className="text-sm font-semibold text-white">
-              Zero-Biometric Privacy
+              478-Pt Local Face Mesh
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Optional MediaPipe face-mesh runs strictly in-browser. Zero video,
-              images, or screen recordings are ever uploaded.
+              Auto-calibrated gaze &amp; head-pose tracking runs strictly
+              in-browser. Zero video frames ever leave your device.
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-            <Mic className="mb-3 h-5 w-5 text-violet-400" />
+            <ShieldAlert className="mb-3 h-5 w-5 text-violet-400" />
             <h2 className="text-sm font-semibold text-white">
-              Rate-Limit-Proof Voice Defense
+              Hard PASS / FAIL Gate
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Gemini Flash REST + TTS with automatic browser speech fallback
-              highlights your exact code lines and verifies mastery.
+              Passing requires both score &ge; 70/100 and a clean integrity
+              check — any tab switch, large paste, or second face fails.
             </p>
           </div>
         </section>
 
-        {/* Seeded Demo Reports & Recent Sessions */}
-        <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        {/* Section 1: My Tests (Strictly Private to Signed-In User) */}
+        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="mb-4 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-white">
-                Recruiter Trust Cards (1-Click Examples &amp; Recent Runs)
-              </h2>
+              <h2 className="text-base font-semibold text-white">My Tests</h2>
               <p className="text-xs text-slate-400">
-                Neutral, evidence-first reports with interactive Code Replay
-                timelines and ATS JSON export.
+                Private assessment history linked only to your signed-in account.
               </p>
             </div>
           </div>
 
-          {sessions.length === 0 ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+          {!user ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="flex items-center gap-2.5 text-xs text-slate-300">
+                <Lock className="h-4 w-4 text-sky-400" />
+                Sign in to view your previous tests and Trust Card reports.
+              </div>
               <Link
-                href="/report/demo-strong-ownership"
-                className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
+                href="/assess"
+                className="rounded-lg bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
               >
-                <div className="text-xs font-semibold text-emerald-300">
-                  Strong Evidence · 95/100
-                </div>
-                <div className="mt-1 text-sm font-semibold text-white">
-                  Demo Candidate A — Sliding-Window Rate Limiter
-                </div>
+                Sign In
               </Link>
-              <Link
-                href="/report/demo-followup-paste"
-                className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-amber-500/40"
-              >
-                <div className="text-xs font-semibold text-amber-300">
-                  Follow-Up Recommended · 68/100
-                </div>
-                <div className="mt-1 text-sm font-semibold text-white">
-                  Demo Candidate B — TTL Cache Operation Replay
-                </div>
+            </div>
+          ) : mySessions.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-5 text-center text-xs text-slate-400">
+              No completed tests for <span className="text-slate-200">{user.email}</span> yet.{" "}
+              <Link href="/assess" className="font-medium text-sky-400 hover:underline">
+                Start your first Two Sum assessment →
               </Link>
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {sessions.map((s) => {
-                const code = s.trust_card?.level_code || "followup";
-                const cls =
-                  code === "strong"
-                    ? "text-emerald-300"
-                    : code === "followup"
-                    ? "text-amber-300"
-                    : "text-rose-300";
+              {mySessions.map((s) => {
+                const isPass = s.trust_card?.verdict === "PASS";
                 return (
                   <Link
                     key={s.id}
@@ -289,17 +307,24 @@ export default function HomePage() {
                     className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
                   >
                     <div>
-                      <div className={`text-[11px] font-semibold ${cls}`}>
-                        {s.trust_card?.level || "Reviewed"} ·{" "}
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          isPass ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {s.trust_card?.verdict || (isPass ? "PASS" : "FAIL")} ·{" "}
                         {s.trust_card?.total_score ?? 0}/100
-                        {s.is_demo ? " · Seeded Example" : ""}
+                        {s.trust_card?.cheating_flagged ? " · Integrity Flag" : ""}
                       </div>
                       <div className="mt-0.5 text-sm font-semibold text-white">
-                        {s.candidate_label}
+                        {s.problem_title}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          ({s.language || "js"})
+                        </span>
                       </div>
                       <div className="mt-0.5 text-xs text-slate-400">
-                        {s.problem_title} · Hidden {s.hidden_passed}/
-                        {s.hidden_total}
+                        Public {s.public_passed}/{s.public_total} · Hidden{" "}
+                        {s.hidden_passed}/{s.hidden_total}
                       </div>
                     </div>
                     <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
@@ -308,6 +333,49 @@ export default function HomePage() {
               })}
             </div>
           )}
+        </section>
+
+        {/* Section 2: Read-Only Report Templates (Criteria Guide) */}
+        <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <FileCheck2 className="h-4 w-4 text-sky-400" />
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                How Reports Look (Read-Only Templates)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Inspect sample Trust Cards for passing criteria, integrity
+                violations, and below-threshold failures.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            {REPORT_TEMPLATES.map((tpl) => (
+              <Link
+                key={tpl.href}
+                href={tpl.href}
+                className={`flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition ${tpl.borderClass}`}
+              >
+                <div>
+                  <span
+                    className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${tpl.badgeClass}`}
+                  >
+                    {tpl.badge}
+                  </span>
+                  <h3 className="mt-2.5 text-sm font-semibold text-white">
+                    {tpl.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                    {tpl.desc}
+                  </p>
+                </div>
+                <span className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-sky-400">
+                  Preview template <ArrowRight className="h-3 w-3" />
+                </span>
+              </Link>
+            ))}
+          </div>
         </section>
 
         {/* System Status Bar */}
@@ -319,7 +387,7 @@ export default function HomePage() {
               <StatusPill
                 loading={loading}
                 ok={Boolean(health?.status === "ok")}
-                label={`Online (${health?.problem_count ?? 8} tasks)`}
+                label="Online"
               />
             </span>
             <span className="inline-flex items-center gap-1.5">

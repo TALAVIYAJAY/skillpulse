@@ -439,6 +439,16 @@ def list_recent_sessions(limit: int = 20):
     return {"sessions": db.list_sessions(limit=max(1, min(50, limit)))}
 
 
+@app.get("/api/py/my-sessions")
+def list_my_sessions(
+    limit: int = 20,
+    authorization: Optional[str] = Header(default=None),
+    sp_session: Optional[str] = Cookie(default=None),
+):
+    payload = _require_user(authorization, sp_session)
+    return {"sessions": db.list_user_sessions(payload["email"], limit=max(1, min(50, limit)))}
+
+
 @app.get("/api/py/sessions/{session_id}")
 def get_session_report(session_id: str):
     session = db.get_session(session_id)

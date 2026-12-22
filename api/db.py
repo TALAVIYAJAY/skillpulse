@@ -325,6 +325,93 @@ def _seed_demo_records() -> List[Dict[str, Any]]:
             "created_at": now,
             "updated_at": now,
         },
+        {
+            "id": "demo-fail-integrity",
+            "candidate_label": "Template: Integrity Violation",
+            "problem_id": "two-sum",
+            "problem_title": "Two Sum",
+            "track": "Hash Map",
+            "language": "python",
+            "code": """def two_sum(nums, target):
+    seen = {}
+    for i, num in enumerate(nums):
+        comp = target - num
+        if comp in seen:
+            return [seen[comp], i]
+        seen[num] = i
+    return []""",
+            "public_passed": 3,
+            "public_total": 3,
+            "hidden_passed": 3,
+            "hidden_total": 3,
+            "cues": {
+                "tab_switches": 1,
+                "large_paste_count": 1,
+                "max_paste_chars": 182,
+                "offscreen_gaze_sec": 7.5,
+                "second_face_events": 1,
+                "head_turn_spikes": 2,
+                "camera_enabled": True,
+                "duration_sec": 41,
+                "irregularity_log": [
+                    "11:12:04 · Tab switched away",
+                    "11:12:19 · Large paste (182 chars)",
+                    "11:12:31 · 2+ faces detected in frame",
+                ],
+            },
+            "timeline": [
+                {"t": 0, "event": "session_started", "code": "def two_sum(nums, target):\n    # Write your code below\n    "},
+                {"t": 12, "event": "tab_switch", "note": "Browser tab lost focus"},
+                {"t": 24, "event": "paste_burst", "note": "Pasted 182 chars in 1 event", "code": "def two_sum(nums, target):\n    seen = {}\n    for i, num in enumerate(nums):\n        comp = target - num\n        if comp in seen:\n            return [seen[comp], i]\n        seen[num] = i\n    return []"},
+                {"t": 34, "event": "second_face", "note": "Local mesh detected 2+ faces"},
+                {"t": 41, "event": "test_passed", "note": "Public 3/3 · Hidden 3/3"},
+            ],
+            "defense_plan": {"source": "demo-seed", "model": "seed", "questions": []},
+            "qa_transcript": [
+                {
+                    "concept": "Core Logic (MCQ)",
+                    "question": "What goes wrong if you insert seen[num] = i BEFORE checking target - num?",
+                    "answer": "At index 0 (num = 3), it matches itself and wrongly returns [0, 0]",
+                    "status": "verified",
+                    "score": 100,
+                    "feedback": "Correct!",
+                },
+            ],
+            "concept_checks": [
+                {"concept": "Core Logic (MCQ)", "status": "verified", "score": 100},
+                {"concept": "Edge Cases & Complexity (Multi-Select)", "status": "verified", "score": 100},
+                {"concept": "Code Ownership (Text)", "status": "verified", "score": 90},
+            ],
+            "trust_card": {
+                "verdict": "FAIL",
+                "verdict_reason": "Integrity check failed (Second face detected (1x), Tab switch during exam (1x), Large paste detected (1x)). Automatic FAIL even with score 88/100.",
+                "min_pass_score": 70,
+                "cheating_flagged": True,
+                "criteria": [
+                    {"name": "Minimum Score (>= 70/100 & hidden tests)", "passed": True, "detail": "Score 88/100 · Hidden 3/3"},
+                    {"name": "Integrity & Non-Cheating Check", "passed": False, "detail": "Integrity gate failed: second face detected (1x), tab switch (1x), large paste (1x)."},
+                ],
+                "total_score": 88,
+                "level": "Fail · Integrity Violation",
+                "level_code": "review",
+                "breakdown": {
+                    "correctness": 35,
+                    "correctness_max": 35,
+                    "defense_mastery": 44,
+                    "defense_max": 45,
+                    "session_signals": 9,
+                    "signals_max": 20,
+                },
+                "reasons": [
+                    "Passed all 3 randomized hidden edge-case tests.",
+                    "Concept defense: 3/3 verified.",
+                    "Integrity check failed (Second face detected (1x), Tab switch during exam (1x), Large paste detected (1x)). Automatic FAIL even with score 88/100.",
+                ],
+            },
+            "is_demo": True,
+            "created_at": now,
+            "updated_at": now,
+        },
     ]
 
 
@@ -389,6 +476,14 @@ def ensure_schema() -> None:
                     password_hash TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                """
+            )
+            # Clean up old pre-Two-Sum tests for talaviyajay10@gmail.com as requested.
+            cur.execute(
+                """
+                DELETE FROM sp_sessions
+                WHERE LOWER(user_email) = 'talaviyajay10@gmail.com'
+                  AND problem_id <> 'two-sum';
                 """
             )
             for rec in _seed_demo_records():
@@ -536,6 +631,41 @@ def list_sessions(limit: int = 20) -> List[Dict[str, Any]]:
                 LIMIT %s;
                 """,
                 (limit,),
+            )
+            rows = cur.fetchall()
+            return [_serialize_row(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def list_user_sessions(email: str, limit: int = 20) -> List[Dict[str, Any]]:
+    """Return ONLY non-demo sessions belonging to the authenticated user's email."""
+    ensure_schema()
+    clean_email = email.strip().lower()
+    if not _db_url():
+        rows = [
+            r
+            for r in _MEMORY_STORE.values()
+            if not r.get("is_demo") and (r.get("user_email") or "").lower() == clean_email
+        ]
+        rows.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
+        return rows[:limit]
+
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, candidate_label, user_email, attempt_number,
+                       problem_id, problem_title, track, language,
+                       public_passed, public_total, hidden_passed, hidden_total,
+                       trust_card, is_demo, created_at, updated_at
+                FROM sp_sessions
+                WHERE LOWER(user_email) = %s AND is_demo = FALSE
+                ORDER BY created_at DESC
+                LIMIT %s;
+                """,
+                (clean_email, limit),
             )
             rows = cur.fetchall()
             return [_serialize_row(r) for r in rows]
