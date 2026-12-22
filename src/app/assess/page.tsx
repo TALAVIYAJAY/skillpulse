@@ -10,7 +10,6 @@ import {
   Clock,
   Loader2,
   Lock,
-  LogOut,
   Mic,
   MicOff,
   Play,
@@ -23,6 +22,7 @@ import {
 } from "lucide-react";
 import { CodeEditor } from "@/components/CodeEditor";
 import { FaceMeshPanel } from "@/components/FaceMeshPanel";
+import { ProfileMenu } from "@/components/ProfileMenu";
 import { runTestsByLanguage } from "@/lib/test-runner";
 import { hasSpeechRecognition, speakQuestion, stopSpeaking } from "@/lib/voice";
 import type {
@@ -738,11 +738,6 @@ export default function AssessPage() {
             <h1 className="text-sm font-bold text-white">
               Skill<span className="text-sky-400">Pulse</span> Studio
             </h1>
-            {user && (
-              <span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[11px] text-slate-300">
-                {user.name} · Attempt #{history.attempt_count + 1}
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -782,14 +777,11 @@ export default function AssessPage() {
               </button>
             )}
             {user && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
-              </button>
+              <ProfileMenu
+                user={user}
+                attemptCount={history.attempt_count}
+                onSignOut={handleLogout}
+              />
             )}
           </div>
         </header>
