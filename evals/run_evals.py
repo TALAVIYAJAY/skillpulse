@@ -42,7 +42,7 @@ def main() -> int:
     print("SkillPulse Automated Evaluation Suite\n" + "=" * 40)
 
     # 1. Problem bank & reference solutions never leaked to client
-    check("Curated problem count == 3", len(problems.PROBLEMS) == 3, f"got {len(problems.PROBLEMS)}")
+    check("Curated problem count == 1 (Two Sum)", len(problems.PROBLEMS) == 1, f"got {len(problems.PROBLEMS)}")
     for p in problems.PROBLEMS:
         h = problems.generate_hidden_tests(p["id"], seed=101)
         payload = problems.public_problem_payload(p, seed=42)
@@ -59,10 +59,8 @@ def main() -> int:
             all(k in payload["locked_headers"] for k in ("javascript", "typescript", "python")),
         )
 
-    # Unseen random picker
-    seen = [p["id"] for p in problems.PROBLEMS[:-1]]
-    picked = problems.pick_random_problem(exclude_ids=seen)
-    check("Random picker selects unseen problem", picked["id"] == problems.PROBLEMS[-1]["id"])
+    picked = problems.pick_random_problem(exclude_ids=[])
+    check("Problem picker returns Two Sum", picked["id"] == "two-sum")
 
     # 2. Strict Trust Card scoring (including empty '{}' regression test!)
     empty_submission = scoring.compute_trust_card(

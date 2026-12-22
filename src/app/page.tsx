@@ -202,11 +202,11 @@ export default function HomePage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
             <Code2 className="mb-3 h-5 w-5 text-sky-400" />
             <h2 className="text-sm font-semibold text-white">
-              3 Locked Practical Challenges
+              Two Sum · Locked Challenge
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              JavaScript, TypeScript &amp; Python 3 with reference-solution AI
-              grading and isolated browser hidden tests.
+              2-minute coding task in JavaScript, TypeScript &amp; Python 3 with
+              randomized hidden tests and strict reference-solution grading.
             </p>
           </div>
 
