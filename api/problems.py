@@ -161,35 +161,32 @@ PROBLEMS: List[Dict[str, Any]] = [
         ],
     },
     {
-        "id": "longest-substring",
-        "title": "Longest Substring Without Repeating Characters",
-        "track": "Sliding Window",
-        "difficulty": "Medium",
-        "estimated_minutes": 6,
-        "function_name": "lengthOfLongestSubstring",
-        "python_function_name": "length_of_longest_substring",
+        "id": "contains-duplicate",
+        "title": "Contains Duplicate",
+        "track": "Hash Set",
+        "difficulty": "Easy",
+        "estimated_minutes": 2,
+        "function_name": "containsDuplicate",
+        "python_function_name": "contains_duplicate",
         "description": (
-            "Given a string `s`, return the **length** of the longest contiguous substring "
-            "that contains no duplicate characters.\n\n"
+            "Given an integer array `nums`, return `true` if any value appears "
+            "**at least twice** in the array, and return `false` if every element is distinct.\n\n"
             "Example 1:\n"
-            "  Input: s = 'abcabcbb'\n"
-            "  Output: 3  ('abc')\n\n"
+            "  Input: nums = [1, 2, 3, 1]\n"
+            "  Output: true\n\n"
             "Example 2:\n"
-            "  Input: s = 'bbbbb'\n"
-            "  Output: 1  ('b')\n\n"
-            "Example 3:\n"
-            "  Input: s = 'pwwkew'\n"
-            "  Output: 3  ('wke')"
+            "  Input: nums = [1, 2, 3, 4]\n"
+            "  Output: false"
         ),
         "constraints": [
-            "0 <= s.length <= 10,000",
-            "Empty string '' returns 0",
-            "Target O(n) time using a sliding window and last-seen index map",
+            "0 <= nums.length <= 10,000",
+            "Values may be negative or zero",
+            "Target O(n) time using a Set",
         ],
         "locked_headers": {
-            "javascript": "function lengthOfLongestSubstring(s) {",
-            "typescript": "function lengthOfLongestSubstring(s: string): number {",
-            "python": "def length_of_longest_substring(s):",
+            "javascript": "function containsDuplicate(nums) {",
+            "typescript": "function containsDuplicate(nums: number[]): boolean {",
+            "python": "def contains_duplicate(nums):",
         },
         "locked_footers": {
             "javascript": "}",
@@ -197,37 +194,28 @@ PROBLEMS: List[Dict[str, Any]] = [
             "python": "",
         },
         "editable_starters": {
-            "javascript": "  // Write your code below (return length of longest unique substring)\n  ",
-            "typescript": "  // Write your code below (return length of longest unique substring)\n  ",
-            "python": "    # Write your code below (return length of longest unique substring)\n    ",
+            "javascript": "  // Write your code below (return true if duplicate exists, else false)\n  ",
+            "typescript": "  // Write your code below (return true if duplicate exists, else false)\n  ",
+            "python": "    # Write your code below (return True if duplicate exists, else False)\n    ",
         },
-        "reference_solution": """def length_of_longest_substring(s):
-    last_seen = {}
-    left = 0
-    best = 0
-    for right, ch in enumerate(s):
-        if ch in last_seen and last_seen[ch] >= left:
-            left = last_seen[ch] + 1
-        last_seen[ch] = right
-        best = max(best, right - left + 1)
-    return best
-# Time: O(n); Space: O(min(n, alphabet)).
-# Crucial check: last_seen[ch] >= left prevents moving the left pointer backwards on stale duplicates (e.g., 'abba').""",
+        "reference_solution": """def contains_duplicate(nums):
+    seen = set()
+    for n in nums:
+        if n in seen:
+            return True
+        seen.add(n)
+    return False
+# Time: O(n); Space: O(n). One-line alternative: return len(nums) != len(set(nums)).""",
         "public_tests": [
             {
-                "name": "Example 1: abcabcbb",
-                "args": ["abcabcbb"],
-                "expected": 3,
+                "name": "Example 1: [1, 2, 3, 1]",
+                "args": [[1, 2, 3, 1]],
+                "expected": True,
             },
             {
-                "name": "Example 2: bbbbb",
-                "args": ["bbbbb"],
-                "expected": 1,
-            },
-            {
-                "name": "Example 3: pwwkew",
-                "args": ["pwwkew"],
-                "expected": 3,
+                "name": "Example 2: [1, 2, 3, 4]",
+                "args": [[1, 2, 3, 4]],
+                "expected": False,
             },
         ],
         "concepts": [
@@ -263,16 +251,8 @@ def _solve_max_profit(prices: List[int]) -> int:
     return best
 
 
-def _solve_longest_substring(s: str) -> int:
-    last_seen: Dict[str, int] = {}
-    left = 0
-    best = 0
-    for right, ch in enumerate(s):
-        if ch in last_seen and last_seen[ch] >= left:
-            left = last_seen[ch] + 1
-        last_seen[ch] = right
-        best = max(best, right - left + 1)
-    return best
+def _solve_contains_duplicate(nums: List[int]) -> bool:
+    return len(nums) != len(set(nums))
 
 
 def generate_hidden_tests(problem_id: str, seed: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -299,15 +279,14 @@ def generate_hidden_tests(problem_id: str, seed: Optional[int] = None) -> List[D
         ]
         return [{"name": n, "args": a, "expected": _solve_max_profit(*a)} for n, a in cases]
 
-    alphabet = "abcdef"
-    rand_str = "".join(rng.choice(alphabet) for _ in range(12))
+    rand_nums = [rng.randint(-5, 8) for _ in range(7)]
     cases = [
-        ("Hidden: empty string", [""]),
-        ("Hidden: stale duplicate ('abba')", ["abba"]),
-        ("Hidden: all unique chars", ["abcdef"]),
-        ("Hidden: randomized string", [rand_str]),
+        ("Hidden: empty array", [[]]),
+        ("Hidden: single element", [[42]]),
+        ("Hidden: negative duplicate", [[-1, 5, 3, -1]]),
+        ("Hidden: randomized array", [rand_nums]),
     ]
-    return [{"name": n, "args": a, "expected": _solve_longest_substring(*a)} for n, a in cases]
+    return [{"name": n, "args": a, "expected": _solve_contains_duplicate(*a)} for n, a in cases]
 
 
 def pick_random_problem(exclude_ids: Optional[List[str]] = None) -> Dict[str, Any]:

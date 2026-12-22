@@ -40,6 +40,7 @@ import type {
 } from "@/lib/types";
 
 const TOKEN_KEY = "skillpulse_auth_token_v1";
+const EXAM_LIMIT_SEC = 120; // 2-minute fast coding challenge
 
 export default function AssessPage() {
   const router = useRouter();
@@ -93,6 +94,7 @@ export default function AssessPage() {
   const lastSnapshotCodeRef = useRef<string>("");
   const startMsRef = useRef<number>(Date.now());
   const gazeLoggedRef = useRef<boolean>(false);
+  const autoSubmittedRef = useRef<boolean>(false);
 
   // Stage 2: Voice Concept Defense
   const [submitting, setSubmitting] = useState(false);
@@ -265,6 +267,7 @@ export default function AssessPage() {
         lastSnapshotCodeRef.current = starter;
         startMsRef.current = Date.now();
         gazeLoggedRef.current = false;
+        autoSubmittedRef.current = false;
         setElapsedSec(0);
         setCues({
           tab_switches: 0,
@@ -337,9 +340,15 @@ export default function AssessPage() {
         lastSnapshotCodeRef.current = code;
         pushEvent({ event: "snapshot", code });
       }
+      if (sec >= EXAM_LIMIT_SEC && !autoSubmittedRef.current && !submitting) {
+        autoSubmittedRef.current = true;
+        pushIrregularity("2:00 timer ended — auto-submitted");
+        void handleSubmitAndStartDefense();
+      }
     }, 1000);
     return () => clearInterval(interval);
-  }, [stage, loadingProblem, code, pushEvent]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, loadingProblem, code, pushEvent, submitting, pushIrregularity]);
 
   // Tab switch listener during Stage 1.
   useEffect(() => {
@@ -360,6 +369,9 @@ export default function AssessPage() {
       offscreenSecDelta: number;
       secondFace: boolean;
       headTurnSpike: boolean;
+      direction?: "LEFT" | "RIGHT" | "UP" | "DOWN" | "MISSING";
+      yawDelta?: number;
+      pitchDelta?: number;
     }) => {
       if (stage !== "coding") return;
       setCues((prev) => {
@@ -370,10 +382,19 @@ export default function AssessPage() {
             event: "off_screen_gaze",
             note: `Prolonged off-screen gaze (${nextOff.toFixed(1)}s)`,
           });
-          pushIrregularity(`Off-screen gaze (${nextOff.toFixed(1)}s)`);
+          pushIrregularity(`Prolonged off-screen gaze (${nextOff.toFixed(1)}s)`);
         }
         if (delta.headTurnSpike) {
-          pushIrregularity("Sharp head turn detected");
+          const dir = delta.direction || "AWAY";
+          const note =
+            dir === "MISSING"
+              ? "Face left camera frame"
+              : dir === "DOWN"
+              ? `Looked DOWN (pitch ${delta.pitchDelta ?? 0}°)`
+              : dir === "UP"
+              ? `Looked UP (pitch ${delta.pitchDelta ?? 0}°)`
+              : `Looked ${dir} (yaw ${delta.yawDelta ?? 0}°)`;
+          pushIrregularity(note);
         }
         if (delta.secondFace) {
           pushEvent({
@@ -727,9 +748,17 @@ export default function AssessPage() {
           <div className="flex items-center gap-3">
             {stage === "coding" && (
               <>
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-300">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold ${
+                    EXAM_LIMIT_SEC - elapsedSec <= 15
+                      ? "bg-rose-500/20 text-rose-300"
+                      : EXAM_LIMIT_SEC - elapsedSec <= 40
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-slate-950 text-slate-200"
+                  }`}
+                >
                   <Clock className="h-3.5 w-3.5 text-sky-400" />
-                  {fmtTime(elapsedSec)}
+                  {fmtTime(Math.max(0, EXAM_LIMIT_SEC - elapsedSec))}
                 </span>
                 <button
                   type="button"

@@ -7,6 +7,9 @@ interface FaceMeshMetrics {
   offscreenSecDelta: number;
   secondFace: boolean;
   headTurnSpike: boolean;
+  direction?: "LEFT" | "RIGHT" | "UP" | "DOWN" | "MISSING";
+  yawDelta?: number;
+  pitchDelta?: number;
 }
 
 interface FaceMeshPanelProps {
@@ -117,6 +120,11 @@ export function FaceMeshPanel({
     let lastTurnMs = 0;
     let lastSecondFaceMs = 0;
     let wasBlinking = false;
+    // Auto-calibrate resting neutral (yaw, pitch) from first ~10 frames (~1.5s)
+    const calibYaw: number[] = [];
+    const calibPitch: number[] = [];
+    let baseYaw: number | null = null;
+    let basePitch: number | null = null;
 
     async function start() {
       setStatus("Requesting webcam access...");
@@ -286,9 +294,17 @@ export function FaceMeshPanel({
                   let offscreenSecDelta = 0;
                   let headTurnSpike = false;
                   let secondFace = false;
+                  let direction: FaceMeshMetrics["direction"] = undefined;
+                  let yawDelta = 0;
+                  let pitchDelta = 0;
 
                   if (faces.length === 0) {
                     offscreenSecDelta = dtSec;
+                    direction = "MISSING";
+                    if (nowMs - lastTurnMs > 2200) {
+                      headTurnSpike = true;
+                      lastTurnMs = nowMs;
+                    }
                   } else {
                     const lm = faces[0];
                     const nose = lm[1];
@@ -300,18 +316,37 @@ export function FaceMeshPanel({
                     if (nose && leftCheek && rightCheek && forehead && chin) {
                       const faceW = Math.max(0.05, rightCheek.x - leftCheek.x);
                       const faceH = Math.max(0.05, chin.y - forehead.y);
-                      const yawRatio = (nose.x - leftCheek.x) / faceW - 0.5;
-                      const pitchRatio = (nose.y - forehead.y) / faceH - 0.55;
-                      const estYaw = Math.round(yawRatio * 90);
-                      const estPitch = Math.round(pitchRatio * 75);
-                      setYawDeg(estYaw);
-                      setPitchDeg(estPitch);
+                      const rawYaw = ((nose.x - leftCheek.x) / faceW - 0.5) * 90;
+                      const rawPitch = ((nose.y - forehead.y) / faceH - 0.5) * 90;
 
-                      if (Math.abs(estYaw) > 22 || Math.abs(estPitch) > 24) {
-                        offscreenSecDelta = dtSec;
-                        if (nowMs - lastTurnMs > 2500) {
-                          headTurnSpike = true;
-                          lastTurnMs = nowMs;
+                      if (baseYaw === null || basePitch === null) {
+                        calibYaw.push(rawYaw);
+                        calibPitch.push(rawPitch);
+                        if (calibYaw.length >= 8) {
+                          baseYaw =
+                            calibYaw.reduce((a, b) => a + b, 0) / calibYaw.length;
+                          basePitch =
+                            calibPitch.reduce((a, b) => a + b, 0) / calibPitch.length;
+                        }
+                      } else {
+                        yawDelta = Math.round(rawYaw - baseYaw);
+                        pitchDelta = Math.round(rawPitch - basePitch);
+                        setYawDeg(yawDelta);
+                        setPitchDeg(pitchDelta);
+
+                        const absY = Math.abs(yawDelta);
+                        const absP = Math.abs(pitchDelta);
+                        if (absY > 12 || absP > 9) {
+                          offscreenSecDelta = dtSec;
+                          if (absP >= absY && absP > 9) {
+                            direction = pitchDelta > 0 ? "DOWN" : "UP";
+                          } else {
+                            direction = yawDelta > 0 ? "RIGHT" : "LEFT";
+                          }
+                          if (nowMs - lastTurnMs > 2000) {
+                            headTurnSpike = true;
+                            lastTurnMs = nowMs;
+                          }
                         }
                       }
                     }
@@ -344,6 +379,9 @@ export function FaceMeshPanel({
                       offscreenSecDelta,
                       headTurnSpike,
                       secondFace,
+                      direction,
+                      yawDelta,
+                      pitchDelta,
                     });
                   }
                 }
