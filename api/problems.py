@@ -726,8 +726,172 @@ def pick_random_problem(exclude_ids: Optional[List[str]] = None) -> Dict[str, An
     return random.choice(pool)
 
 
+_MULTI_LANG_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "rate-limiter": {
+        "ts": """function filterAllowedRequests(
+  timestamps: number[],
+  limit: number,
+  windowMs: number
+): boolean[] {
+  // Pair each timestamp with its original index, sort chronologically,
+  // and track accepted timestamps inside the sliding window.
+  return timestamps.map(() => true);
+}
+""",
+        "python": """def filter_allowed_requests(timestamps, limit, window_ms):
+    # Pair each timestamp with its original index, sort chronologically,
+    # and track accepted timestamps inside the sliding window.
+    return [True for _ in timestamps]
+""",
+        "python_fn": "filter_allowed_requests",
+    },
+    "ttl-cache-ops": {
+        "ts": """type CacheOp = { type: string; key: string; value?: unknown; time: number; ttl?: number };
+
+function runTtlCache(ops: CacheOp[]): unknown[] {
+  const store = new Map<string, { value: unknown; expiresAt: number }>();
+  const results: unknown[] = [];
+
+  for (const op of ops) {
+    // Handle 'set' and 'get' operations
+  }
+  return results;
+}
+""",
+        "python": """def run_ttl_cache(ops):
+    store = {}
+    results = []
+
+    for op in ops:
+        # Handle 'set' and 'get' operations
+        pass
+
+    return results
+""",
+        "python_fn": "run_ttl_cache",
+    },
+    "log-dedup": {
+        "ts": """function summarizeErrors(logs: string[]): Array<{ key: string; count: number }> {
+  const counts = new Map<string, number>();
+
+  for (const line of logs) {
+    // Parse LEVEL|service|message and count ERROR entries
+  }
+  return [];
+}
+""",
+        "python": """def summarize_errors(logs):
+    counts = {}
+
+    for line in logs:
+        # Parse LEVEL|service|message and count ERROR entries
+        pass
+
+    return []
+""",
+        "python_fn": "summarize_errors",
+    },
+    "merge-slots": {
+        "ts": """function mergeIntervals(intervals: number[][]): number[][] {
+  // Filter valid intervals, copy before sorting, and merge overlaps
+  return [];
+}
+""",
+        "python": """def merge_intervals(intervals):
+    # Filter valid intervals, copy before sorting, and merge overlaps
+    return []
+""",
+        "python_fn": "merge_intervals",
+    },
+    "bugfix-pagination": {
+        "ts": """function paginate<T>(items: T[], page: number, pageSize: number) {
+  // Buggy starter implementation — find and fix all edge-case bugs!
+  const size = pageSize;
+  const totalItems = items.length;
+  const totalPages = Math.floor(totalItems / size);
+  const start = page * size;
+  const data = items.slice(start, start + size);
+
+  return { data, page, pageSize: size, totalItems, totalPages, hasNext: page < totalPages, hasPrev: page > 1 };
+}
+""",
+        "python": """def paginate(items, page, page_size):
+    # Buggy starter implementation — find and fix all edge-case bugs!
+    size = page_size
+    total_items = len(items)
+    total_pages = total_items // size if size else 0
+    start = page * size
+    data = items[start:start + size]
+
+    return {
+        "data": data,
+        "page": page,
+        "pageSize": size,
+        "totalItems": total_items,
+        "totalPages": total_pages,
+        "hasNext": page < total_pages,
+        "hasPrev": page > 1,
+    }
+""",
+        "python_fn": "paginate",
+    },
+    "bugfix-rbac": {
+        "ts": """function canAccess(user: any, action: string, resource: any): boolean {
+  // Buggy starter implementation — review every security rule!
+  if (user.role === "admin") return true;
+  if (user.permissions && user.permissions.includes(action)) return true;
+  if (user.id === resource.ownerId) return true;
+  return false;
+}
+""",
+        "python": """def can_access(user, action, resource):
+    # Buggy starter implementation — review every security rule!
+    if user.get("role") == "admin":
+        return True
+    if action in (user.get("permissions") or []):
+        return True
+    if user.get("id") == resource.get("ownerId"):
+        return True
+    return False
+""",
+        "python_fn": "can_access",
+    },
+    "circular-deps": {
+        "ts": """function hasCycle(graph: Record<string, string[]>): boolean {
+  // Hint: Track unvisited (0), visiting (1), and done (2) states during DFS.
+  return false;
+}
+""",
+        "python": """def has_cycle(graph):
+    # Hint: Track unvisited (0), visiting (1), and done (2) states during DFS.
+    return False
+""",
+        "python_fn": "has_cycle",
+    },
+    "balanced-config": {
+        "ts": """function isBalancedConfig(input: string): boolean {
+  const stack: string[] = [];
+  const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+  // Walk characters, track active quote state, and match brackets
+  return stack.length === 0;
+}
+""",
+        "python": """def is_balanced_config(text):
+    stack = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+
+    # Walk characters, track active quote state, and match brackets
+    return len(stack) == 0
+""",
+        "python_fn": "is_balanced_config",
+    },
+}
+
+
 def public_problem_payload(problem: Dict[str, Any], seed: Optional[int] = None) -> Dict[str, Any]:
     hidden = generate_hidden_tests(problem["id"], seed=seed)
+    lang_tpl = _MULTI_LANG_TEMPLATES.get(problem["id"], {})
     return {
         "id": problem["id"],
         "title": problem["title"],
@@ -735,9 +899,15 @@ def public_problem_payload(problem: Dict[str, Any], seed: Optional[int] = None) 
         "difficulty": problem["difficulty"],
         "estimated_minutes": problem["estimated_minutes"],
         "function_name": problem["function_name"],
+        "python_function_name": lang_tpl.get("python_fn", problem["function_name"]),
         "description": problem["description"],
         "constraints": problem["constraints"],
         "starter_code": problem["starter_code"],
+        "starter_codes": {
+            "javascript": problem["starter_code"],
+            "typescript": lang_tpl.get("ts", problem["starter_code"]),
+            "python": lang_tpl.get("python", problem["starter_code"]),
+        },
         "public_tests": problem["public_tests"],
         "hidden_tests": hidden,
         "hidden_test_count": len(hidden),

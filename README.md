@@ -5,7 +5,9 @@
 ## Core Features
 - **8 Practical Micro-Problems (4 Tracks):** *Backend Logic*, *Data & Logs*, *Find & Fix the Bug*, and *Practical Algorithms* — zero GitHub OAuth or private-repo access needed.
 - **Random Unseen Picker + Randomized Hidden Tests:** Every session picks an unseen problem and generates fresh randomized hidden edge-case inputs executed safely inside an isolated browser **Web Worker** (never `exec()` on the server).
-- **Zero-Storage Local Attention Mesh:** Optional client-side **MediaPipe `FaceLandmarker` (WASM)** draws live face-mesh dots and emits only numeric cues (`offscreen_gaze_sec`, `head_turn_spikes`, `second_face_events`). Zero video, images, or landmarks leave the browser.
+- **Compulsory Candidate Accounts (No Password Reset Overhead):** Salted PBKDF2 Email + Password auth (`sp_users` in Neon Postgres) with HMAC-signed session tokens so repeat attempts automatically serve **unseen challenges** and show `Attempt #N` on Trust Cards.
+- **Multi-Language Sandbox (`JavaScript`, `TypeScript`, `Python 3`):** Instant isolated browser **Web Worker** for JS/TS and real **Pyodide (WASM)** for Python 3 — zero backend `exec()` risk. *(C/C++/Java are cleanly planned behind a future self-hosted Judge0/Piston adapter.)*
+- **Compulsory 478-Dot Local Face Mesh:** Client-side **MediaPipe `FaceLandmarker` (WASM)** renders the full 478-point connected wireframe, eye/iris rings, lips, and live `Yaw° / Pitch° / Blinks / Faces` HUD. Zero video frames ever leave the browser.
 - **Lightweight Code Replay Timeline:** Captures ~5–15 KB JSON edit snapshots and timestamped events (`paste_burst`, `tab_switch`, `test_failed`, `test_passed`) instead of invasive screen recording.
 - **Free, Rate-Limit-Proof Voice Concept Defense:**
   - **0 AI calls while coding.**
@@ -43,7 +45,7 @@ python evals/run_evals.py
 npm run build
 ```
 
-Latest automated eval result: **`19 passed, 0 failed`**.
+Latest automated eval result: **`24 passed, 0 failed`**.
 
 ## Environment Variables
 - `GEMINI_API_KEY` — Google AI Studio free-tier key (server-side only)

@@ -1,10 +1,24 @@
-import type { TestCase, TestResult } from "./types";
+import type { SupportedLanguage, TestCase, TestResult } from "./types";
 
 /**
- * Execute candidate JavaScript code against public or hidden tests inside an
- * isolated Blob Web Worker with a strict timeout. Never runs code on the server.
+ * Lightweight browser-side TypeScript -> JavaScript transpiler for function exercises.
+ * Strips type aliases, generics, parameter annotations, return annotations, and `as` casts.
  */
-export function runTestsInWorker(
+function stripTypeScriptTypes(source: string): string {
+  return source
+    .replace(/^\s*type\s+\w+\s*=\s*[^;]+;\s*$/gm, "")
+    .replace(/^\s*interface\s+\w+\s*\{[\s\S]*?\}\s*$/gm, "")
+    .replace(/(function\s+\w+)\s*<[^>]+>/g, "$1")
+    .replace(/(new\s+\w+)\s*<[^>]+>/g, "$1")
+    .replace(/(\b(?:const|let|var)\s+\w+)\s*:\s*[^=;\n]+(?==|;|\n)/g, "$1")
+    .replace(/\)\s*:\s*[A-Za-z0-9_<>{}\[\]\s,|&'"]+(?=\s*\{)/g, ")")
+    .replace(/(\b(?:function\s+\w+|\()\s*[^)]*\))/g, (sig) =>
+      sig.replace(/(\??\s*:\s*[^,)=]+)/g, "")
+    )
+    .replace(/\s+as\s+[A-Za-z0-9_<>{}\[\],|&'"\s]+(?=[;,)\n])/g, "");
+}
+
+function runJsInWorker(
   code: string,
   functionName: string,
   tests: TestCase[],
@@ -121,4 +135,99 @@ export function runTestsInWorker(
 
     worker.postMessage({ code, functionName, tests });
   });
+}
+
+let pyodidePromise: Promise<any> | null = null;
+
+function loadPyodideInstance(): Promise<any> {
+  if (pyodidePromise) return pyodidePromise;
+  pyodidePromise = new Promise((resolve, reject) => {
+    const w = window as unknown as Record<string, any>;
+    if (w.loadPyodide) {
+      w.loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/" })
+        .then(resolve)
+        .catch(reject);
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+    script.async = true;
+    script.onload = () => {
+      w.loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/" })
+        .then(resolve)
+        .catch(reject);
+    };
+    script.onerror = () => {
+      pyodidePromise = null;
+      reject(new Error("Could not load Python runtime (Pyodide WASM)."));
+    };
+    document.head.appendChild(script);
+  });
+  return pyodidePromise;
+}
+
+async function runPythonInPyodide(
+  code: string,
+  functionName: string,
+  tests: TestCase[]
+): Promise<TestResult[]> {
+  try {
+    const pyodide = await loadPyodideInstance();
+    pyodide.globals.set("__sp_user_code", code);
+    pyodide.globals.set("__sp_fn_name", functionName);
+    pyodide.globals.set("__sp_tests_json", JSON.stringify(tests));
+
+    const jsonStr: string = await pyodide.runPythonAsync(`
+import json, copy
+
+ns = {}
+results = []
+tests = json.loads(__sp_tests_json)
+try:
+    exec(__sp_user_code, ns)
+    fn = ns.get(__sp_fn_name)
+    if not callable(fn):
+        for t in tests:
+            results.append({"name": t["name"], "passed": False, "error": f"Function '{__sp_fn_name}' not found."})
+    else:
+        for t in tests:
+            try:
+                args = copy.deepcopy(t["args"])
+                actual = fn(*args)
+                expected = t["expected"]
+                results.append({
+                    "name": t["name"],
+                    "passed": actual == expected,
+                    "actual": actual,
+                    "expected": expected,
+                })
+            except Exception as err:
+                results.append({"name": t["name"], "passed": False, "error": str(err)})
+except Exception as err:
+    for t in tests:
+        results.append({"name": t["name"], "passed": False, "error": f"Syntax/Runtime error: {err}"})
+
+json.dumps(results)
+`);
+    return JSON.parse(jsonStr) as TestResult[];
+  } catch (err) {
+    return tests.map((t) => ({
+      name: t.name,
+      passed: false,
+      error: err instanceof Error ? err.message : "Python runtime failed.",
+    }));
+  }
+}
+
+export function runTestsByLanguage(
+  language: SupportedLanguage,
+  code: string,
+  functionName: string,
+  tests: TestCase[]
+): Promise<TestResult[]> {
+  if (language === "python") {
+    return runPythonInPyodide(code, functionName, tests);
+  }
+  const executable = language === "typescript" ? stripTypeScriptTypes(code) : code;
+  return runJsInWorker(executable, functionName, tests);
 }

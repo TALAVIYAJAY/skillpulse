@@ -11,7 +11,9 @@ interface FaceMeshMetrics {
 
 interface FaceMeshPanelProps {
   enabled: boolean;
+  compulsory?: boolean;
   onToggle: (next: boolean) => void;
+  onReadyChange?: (ready: boolean) => void;
   onMetrics: (delta: FaceMeshMetrics) => void;
   offscreenSec: number;
   secondFaceEvents: number;
@@ -24,6 +26,21 @@ interface NormalizedLandmark {
   z: number;
 }
 
+interface Connection {
+  start: number;
+  end: number;
+}
+
+interface FaceLandmarkerStatic {
+  FACE_LANDMARKS_TESSELATION?: Connection[];
+  FACE_LANDMARKS_FACE_OVAL?: Connection[];
+  FACE_LANDMARKS_LEFT_EYE?: Connection[];
+  FACE_LANDMARKS_RIGHT_EYE?: Connection[];
+  FACE_LANDMARKS_LEFT_IRIS?: Connection[];
+  FACE_LANDMARKS_RIGHT_IRIS?: Connection[];
+  FACE_LANDMARKS_LIPS?: Connection[];
+}
+
 interface FaceLandmarkerLike {
   detectForVideo: (
     video: HTMLVideoElement,
@@ -32,15 +49,34 @@ interface FaceLandmarkerLike {
   close?: () => void;
 }
 
-// Sparse key landmark indices (eyes, brows, nose bridge, jaw, mouth) for crisp visual dots.
-const DOT_INDICES = [
-  1, 4, 10, 33, 61, 70, 105, 133, 152, 159, 173, 199, 234, 263, 291, 300, 334,
-  362, 386, 398, 454, 13, 14, 78, 308, 468, 473,
-];
+function drawConnections(
+  ctx: CanvasRenderingContext2D,
+  landmarks: NormalizedLandmark[],
+  connections: Connection[] | undefined,
+  w: number,
+  h: number,
+  color: string,
+  lineWidth: number
+) {
+  if (!connections || connections.length === 0) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  for (const c of connections) {
+    const a = landmarks[c.start];
+    const b = landmarks[c.end];
+    if (!a || !b) continue;
+    ctx.moveTo(a.x * w, a.y * h);
+    ctx.lineTo(b.x * w, b.y * h);
+  }
+  ctx.stroke();
+}
 
 export function FaceMeshPanel({
   enabled,
+  compulsory = false,
   onToggle,
+  onReadyChange,
   onMetrics,
   offscreenSec,
   secondFaceEvents,
@@ -50,14 +86,22 @@ export function FaceMeshPanel({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onMetricsRef = useRef(onMetrics);
   onMetricsRef.current = onMetrics;
+  const onReadyRef = useRef(onReadyChange);
+  onReadyRef.current = onReadyChange;
 
-  const [status, setStatus] = useState<string>("Camera off (optional)");
+  const [status, setStatus] = useState<string>(
+    compulsory ? "Camera required to start" : "Camera off"
+  );
   const [liveFaces, setLiveFaces] = useState<number>(0);
+  const [yawDeg, setYawDeg] = useState<number>(0);
+  const [pitchDeg, setPitchDeg] = useState<number>(0);
+  const [blinks, setBlinks] = useState<number>(0);
 
   useEffect(() => {
     if (!enabled) {
-      setStatus("Camera off (demo-safe mode)");
+      setStatus(compulsory ? "Camera required to begin" : "Camera paused");
       setLiveFaces(0);
+      onReadyRef.current?.(false);
       return;
     }
 
@@ -65,20 +109,24 @@ export function FaceMeshPanel({
     let stream: MediaStream | null = null;
     let rafId = 0;
     let landmarker: FaceLandmarkerLike | null = null;
-    let lastSampleMs = performance.now();
+    let staticMesh: FaceLandmarkerStatic | null = null;
+    let lastVideoTime = -1;
+    let lastMetricMs = performance.now();
     let lastTurnMs = 0;
     let lastSecondFaceMs = 0;
+    let wasBlinking = false;
 
     async function start() {
-      setStatus("Starting local webcam...");
+      setStatus("Requesting webcam access...");
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 320, height: 240, facingMode: "user" },
+          video: { width: 640, height: 480, facingMode: "user" },
           audio: false,
         });
       } catch {
         if (!cancelled) {
-          setStatus("Camera blocked — continuing without video");
+          setStatus("Camera permission denied");
+          onReadyRef.current?.(false);
           onToggle(false);
         }
         return;
@@ -93,11 +141,12 @@ export function FaceMeshPanel({
       if (!video) return;
       video.srcObject = stream;
       await video.play().catch(() => undefined);
+      onReadyRef.current?.(true);
 
-      // Load MediaPipe Tasks Vision strictly in-browser (zero video leaves device).
-      setStatus("Loading local face-mesh WASM...");
+      setStatus("Loading 478-point face mesh (local WASM)...");
       try {
         const vision = await import("@mediapipe/tasks-vision");
+        staticMesh = vision.FaceLandmarker as unknown as FaceLandmarkerStatic;
         const fileset = await vision.FilesetResolver.forVisionTasks(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
         );
@@ -113,10 +162,10 @@ export function FaceMeshPanel({
           outputFacialTransformationMatrixes: false,
         })) as unknown as FaceLandmarkerLike;
 
-        if (!cancelled) setStatus("Local mesh active · 0 frames uploaded");
+        if (!cancelled) setStatus("478-pt live mesh active · 0 frames uploaded");
       } catch {
         if (!cancelled) {
-          setStatus("Webcam active (mesh model unavailable offline)");
+          setStatus("Webcam live (mesh model unavailable offline)");
         }
       }
 
@@ -127,39 +176,110 @@ export function FaceMeshPanel({
 
         if (vid && canvas && vid.readyState >= 2) {
           if (canvas.width !== vid.videoWidth || canvas.height !== vid.videoHeight) {
-            canvas.width = vid.videoWidth || 320;
-            canvas.height = vid.videoHeight || 240;
+            canvas.width = vid.videoWidth || 640;
+            canvas.height = vid.videoHeight || 480;
           }
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-            if (landmarker) {
-              const dtSec = Math.min(0.5, Math.max(0, (nowMs - lastSampleMs) / 1000));
-              if (nowMs - lastSampleMs >= 160) {
-                lastSampleMs = nowMs;
-                try {
-                  const res = landmarker.detectForVideo(vid, nowMs);
-                  const faces = res.faceLandmarks || [];
-                  setLiveFaces(faces.length);
+          if (landmarker && vid.currentTime !== lastVideoTime) {
+            lastVideoTime = vid.currentTime;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              const w = canvas.width;
+              const h = canvas.height;
+              ctx.clearRect(0, 0, w, h);
 
-                  // Draw lightweight dots for every detected face.
-                  faces.forEach((landmarks, fIdx) => {
-                    ctx.fillStyle = fIdx === 0 ? "#38bdf8" : "#f59e0b";
-                    for (const idx of DOT_INDICES) {
-                      const pt = landmarks[idx];
-                      if (!pt) continue;
-                      ctx.beginPath();
-                      ctx.arc(
-                        pt.x * canvas.width,
-                        pt.y * canvas.height,
-                        fIdx === 0 ? 2.2 : 2.6,
-                        0,
-                        Math.PI * 2
-                      );
-                      ctx.fill();
-                    }
-                  });
+              try {
+                const res = landmarker.detectForVideo(vid, nowMs);
+                const faces = res.faceLandmarks || [];
+                setLiveFaces(faces.length);
+
+                faces.forEach((landmarks, fIdx) => {
+                  const isPrimary = fIdx === 0;
+                  // 1. Connected wireframe tessellation (full face mesh)
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_TESSELATION,
+                    w,
+                    h,
+                    isPrimary
+                      ? "rgba(56, 189, 248, 0.24)"
+                      : "rgba(245, 158, 11, 0.3)",
+                    0.75
+                  );
+                  // 2. Key anatomical contours (jaw, eyes, lips, irises)
+                  const accent = isPrimary ? "#38bdf8" : "#f59e0b";
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_FACE_OVAL,
+                    w,
+                    h,
+                    accent,
+                    1.4
+                  );
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_LEFT_EYE,
+                    w,
+                    h,
+                    "#34d399",
+                    1.4
+                  );
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_RIGHT_EYE,
+                    w,
+                    h,
+                    "#34d399",
+                    1.4
+                  );
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_LIPS,
+                    w,
+                    h,
+                    "#a78bfa",
+                    1.2
+                  );
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_LEFT_IRIS,
+                    w,
+                    h,
+                    "#fde047",
+                    1.5
+                  );
+                  drawConnections(
+                    ctx,
+                    landmarks,
+                    staticMesh?.FACE_LANDMARKS_RIGHT_IRIS,
+                    w,
+                    h,
+                    "#fde047",
+                    1.5
+                  );
+
+                  // 3. Draw ALL 478 landmark dots moving smoothly with the face
+                  ctx.fillStyle = isPrimary
+                    ? "rgba(186, 230, 253, 0.85)"
+                    : "rgba(253, 230, 138, 0.9)";
+                  for (let i = 0; i < landmarks.length; i++) {
+                    const pt = landmarks[i];
+                    ctx.beginPath();
+                    ctx.arc(pt.x * w, pt.y * h, i >= 468 ? 2.2 : 1.15, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                });
+
+                // Compute live Yaw/Pitch/Blink & integrity deltas at ~6 Hz
+                if (nowMs - lastMetricMs >= 160) {
+                  const dtSec = Math.min(0.5, Math.max(0, (nowMs - lastMetricMs) / 1000));
+                  lastMetricMs = nowMs;
 
                   let offscreenSecDelta = 0;
                   let headTurnSpike = false;
@@ -172,15 +292,42 @@ export function FaceMeshPanel({
                     const nose = lm[1];
                     const leftCheek = lm[234];
                     const rightCheek = lm[454];
-                    if (nose && leftCheek && rightCheek) {
-                      const width = Math.max(0.05, rightCheek.x - leftCheek.x);
-                      const yawOffset = Math.abs((nose.x - leftCheek.x) / width - 0.5);
-                      if (yawOffset > 0.24) {
+                    const forehead = lm[10];
+                    const chin = lm[152];
+
+                    if (nose && leftCheek && rightCheek && forehead && chin) {
+                      const faceW = Math.max(0.05, rightCheek.x - leftCheek.x);
+                      const faceH = Math.max(0.05, chin.y - forehead.y);
+                      const yawRatio = (nose.x - leftCheek.x) / faceW - 0.5;
+                      const pitchRatio = (nose.y - forehead.y) / faceH - 0.55;
+                      const estYaw = Math.round(yawRatio * 90);
+                      const estPitch = Math.round(pitchRatio * 75);
+                      setYawDeg(estYaw);
+                      setPitchDeg(estPitch);
+
+                      if (Math.abs(estYaw) > 22 || Math.abs(estPitch) > 24) {
                         offscreenSecDelta = dtSec;
                         if (nowMs - lastTurnMs > 2500) {
                           headTurnSpike = true;
                           lastTurnMs = nowMs;
                         }
+                      }
+                    }
+
+                    // Simple eye-blink ratio using left eye vertical opening vs width
+                    const topLid = lm[159];
+                    const botLid = lm[145];
+                    const eyeL = lm[33];
+                    const eyeR = lm[133];
+                    if (topLid && botLid && eyeL && eyeR) {
+                      const ear =
+                        Math.abs(botLid.y - topLid.y) /
+                        Math.max(0.01, Math.abs(eyeR.x - eyeL.x));
+                      if (ear < 0.14 && !wasBlinking) {
+                        wasBlinking = true;
+                        setBlinks((b) => b + 1);
+                      } else if (ear >= 0.19) {
+                        wasBlinking = false;
                       }
                     }
                   }
@@ -191,11 +338,15 @@ export function FaceMeshPanel({
                   }
 
                   if (offscreenSecDelta > 0 || headTurnSpike || secondFace) {
-                    onMetricsRef.current({ offscreenSecDelta, headTurnSpike, secondFace });
+                    onMetricsRef.current({
+                      offscreenSecDelta,
+                      headTurnSpike,
+                      secondFace,
+                    });
                   }
-                } catch {
-                  // Ignore transient detection frame errors.
                 }
+              } catch {
+                // Ignore transient detection error on a single frame.
               }
             }
           }
@@ -221,27 +372,29 @@ export function FaceMeshPanel({
         stream.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [enabled, onToggle]);
+  }, [enabled, compulsory, onToggle]);
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-          Local Attention Mesh
+          478-Pt Face Mesh
         </div>
-        <button
-          type="button"
-          onClick={() => onToggle(!enabled)}
-          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-            enabled
-              ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-              : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-          }`}
-        >
-          {enabled ? <Camera className="h-3 w-3" /> : <CameraOff className="h-3 w-3" />}
-          {enabled ? "On" : "Enable"}
-        </button>
+        {!compulsory && (
+          <button
+            type="button"
+            onClick={() => onToggle(!enabled)}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              enabled
+                ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : "border border-slate-700 bg-slate-800 text-slate-300"
+            }`}
+          >
+            {enabled ? <Camera className="h-3 w-3" /> : <CameraOff className="h-3 w-3" />}
+            {enabled ? "On" : "Enable"}
+          </button>
+        )}
       </div>
 
       <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
@@ -249,7 +402,9 @@ export function FaceMeshPanel({
           ref={videoRef}
           muted
           playsInline
-          className={`h-full w-full -scale-x-100 object-cover ${enabled ? "opacity-90" : "hidden"}`}
+          className={`h-full w-full -scale-x-100 object-cover ${
+            enabled ? "opacity-90" : "hidden"
+          }`}
         />
         <canvas
           ref={canvasRef}
@@ -261,14 +416,21 @@ export function FaceMeshPanel({
           <div className="flex h-full flex-col items-center justify-center px-3 text-center">
             <CameraOff className="mb-2 h-6 w-6 text-slate-600" />
             <p className="text-[11px] text-slate-400">
-              Optional local-only webcam dots. Zero video leaves your browser.
+              {compulsory
+                ? "Enable webcam to begin live assessment."
+                : "Zero video leaves your browser."}
             </p>
           </div>
         )}
         {enabled && (
-          <span className="absolute bottom-1.5 left-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-sky-300">
-            Faces: {liveFaces}
-          </span>
+          <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1 text-[10px]">
+            <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-sky-300">
+              Yaw {yawDeg}° · Pitch {pitchDeg}°
+            </span>
+            <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-emerald-300">
+              Blinks {blinks} · Faces {liveFaces}
+            </span>
+          </div>
         )}
       </div>
 

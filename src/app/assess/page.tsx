@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Camera,
   CheckCircle2,
   Clock,
   Loader2,
+  Lock,
+  LogOut,
   Mic,
   MicOff,
   Play,
@@ -20,47 +23,46 @@ import {
 } from "lucide-react";
 import { CodeEditor } from "@/components/CodeEditor";
 import { FaceMeshPanel } from "@/components/FaceMeshPanel";
-import { runTestsInWorker } from "@/lib/test-runner";
+import { runTestsByLanguage } from "@/lib/test-runner";
 import { hasSpeechRecognition, speakQuestion, stopSpeaking } from "@/lib/voice";
 import type {
   AttentionCues,
+  AuthUser,
   ConceptCheck,
   DefensePlan,
   ProblemPayload,
   QAEntry,
+  SupportedLanguage,
   TestResult,
   TimelineEvent,
   TrustCard,
+  UserHistory,
 } from "@/lib/types";
 
-const ATTEMPTED_KEY = "skillpulse_attempted_problems_v1";
-
-function loadAttempted(): string[] {
-  try {
-    const raw = localStorage.getItem(ATTEMPTED_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveAttempted(id: string) {
-  try {
-    const prev = loadAttempted();
-    if (!prev.includes(id)) {
-      localStorage.setItem(ATTEMPTED_KEY, JSON.stringify([...prev, id]));
-    }
-  } catch {
-    // ignore
-  }
-}
+const TOKEN_KEY = "skillpulse_auth_token_v1";
 
 export default function AssessPage() {
   const router = useRouter();
-  const [stage, setStage] = useState<"coding" | "defense">("coding");
-  const [loadingProblem, setLoadingProblem] = useState(true);
+
+  // Auth state (compulsory Email + Password)
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [history, setHistory] = useState<UserHistory>({
+    attempt_count: 0,
+    attempted_problem_ids: [],
+  });
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+
+  // Stage flow: "auth" -> "camera_gate" -> "coding" -> "defense"
+  const [stage, setStage] = useState<"auth" | "camera_gate" | "coding" | "defense">("auth");
+  const [loadingProblem, setLoadingProblem] = useState(false);
   const [problem, setProblem] = useState<ProblemPayload | null>(null);
-  const [candidateLabel, setCandidateLabel] = useState("");
+  const [language, setLanguage] = useState<SupportedLanguage>("javascript");
   const [code, setCode] = useState("");
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -72,8 +74,9 @@ export default function AssessPage() {
     total: number;
   } | null>(null);
 
-  // Local cues (zero video stored)
+  // Compulsory live webcam + 478-pt face mesh cues
   const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cues, setCues] = useState<AttentionCues>({
     tab_switches: 0,
     large_paste_count: 0,
@@ -110,57 +113,49 @@ export default function AssessPage() {
     timelineRef.current = [...timelineRef.current.slice(-29), { t, ...ev }];
   }, []);
 
-  const fetchRandomProblem = useCallback(async () => {
-    setLoadingProblem(true);
-    setErrorMsg(null);
-    setPublicResults(null);
-    setHiddenSummary(null);
-    stopSpeaking();
-    try {
-      const res = await fetch("/api/py/problems/random", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ exclude_ids: loadAttempted() }),
-      });
-      if (!res.ok) throw new Error(`Failed to load challenge (HTTP ${res.status})`);
-      const data = (await res.json()) as ProblemPayload;
-      setProblem(data);
-      setCode(data.starter_code);
-      lastSnapshotCodeRef.current = data.starter_code;
-      startMsRef.current = Date.now();
-      gazeLoggedRef.current = false;
-      setElapsedSec(0);
-      setCues({
-        tab_switches: 0,
-        large_paste_count: 0,
-        max_paste_chars: 0,
-        offscreen_gaze_sec: 0,
-        second_face_events: 0,
-        head_turn_spikes: 0,
-        camera_enabled: cameraEnabled,
-        duration_sec: 0,
-      });
-      timelineRef.current = [
-        { t: 0, event: "session_started", code: data.starter_code },
-      ];
-      setStage("coding");
-      setSessionId(null);
-      setDefensePlan(null);
-      setQaTranscript([]);
-      setConceptChecks([]);
-      setTrustCard(null);
-      setQIndex(0);
-      setAnswerText("");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not load problem.");
-    } finally {
-      setLoadingProblem(false);
-    }
-  }, [cameraEnabled]);
+  const getStarterForLang = useCallback(
+    (prob: ProblemPayload, lang: SupportedLanguage) =>
+      prob.starter_codes?.[lang] || prob.starter_code,
+    []
+  );
 
+  const getFnNameForLang = useCallback(
+    (prob: ProblemPayload, lang: SupportedLanguage) =>
+      lang === "python"
+        ? prob.python_function_name || prob.function_name
+        : prob.function_name,
+    []
+  );
+
+  // Check existing token on mount
   useEffect(() => {
     setSttSupported(hasSpeechRecognition());
-    fetchRandomProblem();
+    const savedToken = localStorage.getItem(TOKEN_KEY);
+    if (!savedToken) {
+      setAuthChecking(false);
+      setStage("auth");
+      return;
+    }
+    fetch("/api/py/auth/me", {
+      headers: { Authorization: `Bearer ${savedToken}` },
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Expired");
+        return res.json();
+      })
+      .then((data) => {
+        setToken(savedToken);
+        setUser(data.user as AuthUser);
+        setHistory(data.history as UserHistory);
+        setStage("camera_gate");
+      })
+      .catch(() => {
+        localStorage.removeItem(TOKEN_KEY);
+        setStage("auth");
+      })
+      .finally(() => setAuthChecking(false));
+
     return () => {
       stopSpeaking();
       try {
@@ -169,8 +164,137 @@ export default function AssessPage() {
         // ignore
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setErrorMsg(null);
+    try {
+      const endpoint =
+        authMode === "signup" ? "/api/py/auth/signup" : "/api/py/auth/login";
+      const body =
+        authMode === "signup"
+          ? { name: authName, email: authEmail, password: authPassword }
+          : { email: authEmail, password: authPassword };
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `Auth failed (HTTP ${res.status})`);
+      localStorage.setItem(TOKEN_KEY, data.token);
+      setToken(data.token);
+      setUser(data.user);
+      setHistory(data.history);
+      setAuthPassword("");
+      setStage("camera_gate");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Authentication error.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = () => {
+    stopSpeaking();
+    localStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    setUser(null);
+    setCameraEnabled(false);
+    setCameraReady(false);
+    setProblem(null);
+    setStage("auth");
+    setErrorMsg(null);
+  };
+
+  const fetchRandomProblem = useCallback(
+    async (overrideToken?: string, lang?: SupportedLanguage) => {
+      const activeToken = overrideToken || token;
+      const activeLang = lang || language;
+      setLoadingProblem(true);
+      setErrorMsg(null);
+      setPublicResults(null);
+      setHiddenSummary(null);
+      stopSpeaking();
+      try {
+        const res = await fetch("/api/py/problems/random", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+          },
+          body: JSON.stringify({ exclude_ids: history.attempted_problem_ids }),
+        });
+        if (!res.ok) throw new Error(`Failed to load challenge (HTTP ${res.status})`);
+        const data = (await res.json()) as ProblemPayload;
+        const starter = getStarterForLang(data, activeLang);
+        setProblem(data);
+        setCode(starter);
+        lastSnapshotCodeRef.current = starter;
+        startMsRef.current = Date.now();
+        gazeLoggedRef.current = false;
+        setElapsedSec(0);
+        setCues({
+          tab_switches: 0,
+          large_paste_count: 0,
+          max_paste_chars: 0,
+          offscreen_gaze_sec: 0,
+          second_face_events: 0,
+          head_turn_spikes: 0,
+          camera_enabled: true,
+          duration_sec: 0,
+        });
+        timelineRef.current = [
+          { t: 0, event: "session_started", code: starter },
+        ];
+        setStage("coding");
+        setSessionId(null);
+        setDefensePlan(null);
+        setQaTranscript([]);
+        setConceptChecks([]);
+        setTrustCard(null);
+        setQIndex(0);
+        setAnswerText("");
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Could not load problem.");
+      } finally {
+        setLoadingProblem(false);
+      }
+    },
+    [token, language, history.attempted_problem_ids, getStarterForLang]
+  );
+
+  const handleEnableCameraAndStart = async () => {
+    setErrorMsg(null);
+    setCameraEnabled(true);
+    // Briefly request permission directly so user sees the browser prompt immediately.
+    try {
+      const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      probe.getTracks().forEach((t) => t.stop());
+      setCameraReady(true);
+      await fetchRandomProblem();
+    } catch {
+      setCameraEnabled(false);
+      setCameraReady(false);
+      setErrorMsg(
+        "Webcam access is required to start the live assessment. Allow camera permission and try again."
+      );
+    }
+  };
+
+  const handleLanguageChange = (nextLang: SupportedLanguage) => {
+    if (nextLang === language || !problem) return;
+    setLanguage(nextLang);
+    setPublicResults(null);
+    setHiddenSummary(null);
+    const starter = getStarterForLang(problem, nextLang);
+    setCode(starter);
+    lastSnapshotCodeRef.current = starter;
+    pushEvent({ event: "snapshot", note: `Switched language to ${nextLang}`, code: starter });
+  };
 
   // Timer + periodic lightweight code snapshot (every 20s if changed).
   useEffect(() => {
@@ -255,34 +379,43 @@ export default function AssessPage() {
     if (!problem) return;
     setRunningTests(true);
     setErrorMsg(null);
-    const results = await runTestsInWorker(
+    const fnName = getFnNameForLang(problem, language);
+    const results = await runTestsByLanguage(
+      language,
       code,
-      problem.function_name,
+      fnName,
       problem.public_tests
     );
     setPublicResults(results);
     const passed = results.filter((r) => r.passed).length;
     pushEvent({
       event: passed === results.length ? "test_passed" : "test_failed",
-      note: `Public ${passed}/${results.length} passed`,
+      note: `[${language}] Public ${passed}/${results.length} passed`,
       code,
     });
     setRunningTests(false);
   };
 
   const handleSubmitAndStartDefense = async () => {
-    if (!problem) return;
+    if (!problem || !token) return;
+    if (!cameraReady) {
+      setErrorMsg("Camera must remain enabled during the assessment.");
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const pubRes = await runTestsInWorker(
+      const fnName = getFnNameForLang(problem, language);
+      const pubRes = await runTestsByLanguage(
+        language,
         code,
-        problem.function_name,
+        fnName,
         problem.public_tests
       );
-      const hidRes = await runTestsInWorker(
+      const hidRes = await runTestsByLanguage(
+        language,
         code,
-        problem.function_name,
+        fnName,
         problem.hidden_tests
       );
       setPublicResults(pubRes);
@@ -292,13 +425,13 @@ export default function AssessPage() {
 
       pushEvent({
         event: hidPassed === hidRes.length ? "test_passed" : "test_failed",
-        note: `Public ${pubPassed}/${pubRes.length} · Hidden ${hidPassed}/${hidRes.length}`,
+        note: `[${language}] Public ${pubPassed}/${pubRes.length} · Hidden ${hidPassed}/${hidRes.length}`,
         code,
       });
 
       const finalCues: AttentionCues = {
         ...cues,
-        camera_enabled: cameraEnabled,
+        camera_enabled: true,
         duration_sec: Math.max(
           1,
           Math.round((Date.now() - startMsRef.current) / 1000)
@@ -307,11 +440,14 @@ export default function AssessPage() {
 
       const res = await fetch("/api/py/sessions/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
-          candidate_label: candidateLabel.trim() || "Anonymous Candidate",
+          candidate_label: user?.name || "Candidate",
           problem_id: problem.id,
-          language: "javascript",
+          language,
           code,
           public_passed: pubPassed,
           public_total: pubRes.length,
@@ -321,9 +457,15 @@ export default function AssessPage() {
           timeline: timelineRef.current,
         }),
       });
-      if (!res.ok) throw new Error(`Submit failed (HTTP ${res.status})`);
       const data = await res.json();
-      saveAttempted(problem.id);
+      if (!res.ok) throw new Error(data.detail || `Submit failed (HTTP ${res.status})`);
+
+      setHistory((prev) => ({
+        attempt_count: prev.attempt_count + 1,
+        attempted_problem_ids: prev.attempted_problem_ids.includes(problem.id)
+          ? prev.attempted_problem_ids
+          : [...prev.attempted_problem_ids, problem.id],
+      }));
       setSessionId(data.session_id);
       setDefensePlan(data.defense_plan);
       setConceptChecks(data.concept_checks);
@@ -443,10 +585,19 @@ export default function AssessPage() {
       .toString()
       .padStart(2, "0")}:${(sec % 60).toString().padStart(2, "0")}`;
 
+  if (authChecking) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#090d16] text-sm text-slate-400">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-400" />
+        Checking session...
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#090d16] px-4 py-6 sm:px-6">
       <div className="mx-auto max-w-7xl">
-        {/* Top bar */}
+        {/* Top Header */}
         <header className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
           <div className="flex items-center gap-3">
             <Link
@@ -460,15 +611,11 @@ export default function AssessPage() {
             <h1 className="text-sm font-bold text-white">
               Skill<span className="text-sky-400">Pulse</span> Studio
             </h1>
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                stage === "coding"
-                  ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
-                  : "border-violet-500/30 bg-violet-500/10 text-violet-300"
-              }`}
-            >
-              {stage === "coding" ? "Stage 1 · Coding" : "Stage 2 · Voice Defense"}
-            </span>
+            {user && (
+              <span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[11px] text-slate-300">
+                {user.name} · Attempt #{history.attempt_count + 1}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -480,7 +627,7 @@ export default function AssessPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={fetchRandomProblem}
+                  onClick={() => fetchRandomProblem()}
                   disabled={loadingProblem}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
@@ -499,6 +646,16 @@ export default function AssessPage() {
                 View Trust Card
               </button>
             )}
+            {user && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            )}
           </div>
         </header>
 
@@ -508,14 +665,191 @@ export default function AssessPage() {
           </div>
         )}
 
-        {loadingProblem ? (
+        {/* STAGE 0: Compulsory Email + Password Auth */}
+        {stage === "auth" && (
+          <div className="mx-auto mt-10 max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl">
+            <div className="mb-5 text-center">
+              <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-400">
+                <Lock className="h-5 w-5" />
+              </div>
+              <h2 className="text-xl font-bold text-white">
+                {authMode === "signup"
+                  ? "Create Candidate Account"
+                  : "Sign In to Start Assessment"}
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Tracks your attempted challenges so every session gives a fresh
+                unseen test.
+              </p>
+            </div>
+
+            <div className="mb-4 grid grid-cols-2 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("signup");
+                  setErrorMsg(null);
+                }}
+                className={`rounded-md py-1.5 transition ${
+                  authMode === "signup"
+                    ? "bg-sky-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Sign Up
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("login");
+                  setErrorMsg(null);
+                }}
+                className={`rounded-md py-1.5 transition ${
+                  authMode === "login"
+                    ? "bg-sky-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Sign In
+              </button>
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              {authMode === "signup" && (
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">
+                    Full Name
+                  </label>
+                  <input
+                    required
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="Alex Chen"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Email Address
+                </label>
+                <input
+                  required
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Password (min 6 chars)
+                </label>
+                <input
+                  required
+                  type="password"
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+              >
+                {authBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {authMode === "signup" ? "Create Account & Continue" : "Sign In"}
+              </button>
+            </form>
+
+            <p className="mt-4 text-center text-[11px] text-slate-500">
+              Just exploring without signing up?{" "}
+              <Link
+                href="/report/demo-strong-ownership"
+                className="text-sky-400 hover:underline"
+              >
+                View Sample Trust Card
+              </Link>
+            </p>
+          </div>
+        )}
+
+        {/* STAGE 0.5: Compulsory Webcam Gate */}
+        {stage === "camera_gate" && (
+          <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center shadow-2xl">
+            <div className="mx-auto mb-4 inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+              <Camera className="h-7 w-7" />
+            </div>
+            <h2 className="text-2xl font-bold text-white">
+              Camera Required to Begin
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate-400">
+              SkillPulse runs a <strong className="text-slate-200">478-point MediaPipe Face Mesh</strong>{" "}
+              100% locally in your browser during the coding challenge to measure
+              attention cues (gaze, head turns, multiple faces).{" "}
+              <strong className="text-emerald-300">
+                Zero video frames, images, or biometrics ever leave your device.
+              </strong>
+            </p>
+
+            <div className="mt-5 flex justify-center gap-2 text-xs">
+              {(["javascript", "typescript", "python"] as SupportedLanguage[]).map(
+                (lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => setLanguage(lang)}
+                    className={`rounded-lg border px-3 py-1.5 font-medium capitalize transition ${
+                      language === lang
+                        ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                        : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {lang === "python" ? "Python 3" : lang}
+                  </button>
+                )
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleEnableCameraAndStart}
+              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              <Camera className="h-4 w-4" />
+              Enable Camera &amp; Start Challenge
+            </button>
+
+            <p className="mt-4 text-[11px] text-slate-500">
+              No webcam available?{" "}
+              <Link
+                href="/report/demo-strong-ownership"
+                className="text-sky-400 hover:underline"
+              >
+                Inspect a completed demo report
+              </Link>
+            </p>
+          </div>
+        )}
+
+        {/* STAGE 1: Coding Studio */}
+        {stage === "coding" && (loadingProblem || !problem) && (
           <div className="flex h-64 items-center justify-center gap-2 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
-            Picking a random unseen practical challenge...
+            Loading your unseen random challenge...
           </div>
-        ) : stage === "coding" && problem ? (
+        )}
+
+        {stage === "coding" && !loadingProblem && problem && (
           <div className="grid gap-5 lg:grid-cols-12">
-            {/* Left column: Prompt + Attention panel */}
+            {/* Left column */}
             <div className="space-y-4 lg:col-span-4">
               <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -544,23 +878,13 @@ export default function AssessPage() {
                     ))}
                   </ul>
                 </div>
-
-                <div className="mt-4 border-t border-slate-800 pt-3">
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                    Candidate Label (optional, shown on report)
-                  </label>
-                  <input
-                    value={candidateLabel}
-                    onChange={(e) => setCandidateLabel(e.target.value)}
-                    placeholder="e.g. Alex Chen"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none focus:border-sky-500"
-                  />
-                </div>
               </div>
 
               <FaceMeshPanel
                 enabled={cameraEnabled}
+                compulsory
                 onToggle={setCameraEnabled}
+                onReadyChange={setCameraReady}
                 onMetrics={handleFaceMetrics}
                 offscreenSec={cues.offscreen_gaze_sec}
                 secondFaceEvents={cues.second_face_events}
@@ -587,18 +911,44 @@ export default function AssessPage() {
               </div>
             </div>
 
-            {/* Right column: Editor + Tests */}
+            {/* Right column */}
             <div className="space-y-4 lg:col-span-8">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  {(["javascript", "typescript", "python"] as SupportedLanguage[]).map(
+                    (lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => handleLanguageChange(lang)}
+                        className={`rounded-md px-3 py-1 text-xs font-medium capitalize transition ${
+                          language === lang
+                            ? "bg-sky-500 text-slate-950"
+                            : "bg-slate-800/80 text-slate-300 hover:bg-slate-700"
+                        }`}
+                      >
+                        {lang === "python" ? "Python 3" : lang}
+                      </button>
+                    )
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-500">
+                  {language === "python"
+                    ? "Runs locally via Pyodide WASM (first run downloads ~10MB)"
+                    : "Runs locally in isolated Web Worker (instant)"}
+                </span>
+              </div>
+
               <CodeEditor
                 value={code}
                 onChange={setCode}
                 onLargePaste={handleLargePaste}
-                minHeight={390}
+                minHeight={380}
               />
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-slate-500">
-                  Runs in an isolated browser Web Worker · 0 AI calls while coding
+                  0 AI calls used while coding · Camera stays local
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
@@ -612,7 +962,7 @@ export default function AssessPage() {
                     ) : (
                       <Play className="h-3.5 w-3.5 text-sky-400" />
                     )}
-                    Run Public Tests
+                    {runningTests ? "Running..." : "Run Public Tests"}
                   </button>
                   <button
                     type="button"
@@ -677,17 +1027,18 @@ export default function AssessPage() {
               </div>
             </div>
           </div>
-        ) : stage === "defense" && defensePlan ? (
+        )}
+
+        {/* STAGE 2: Voice Concept Defense */}
+        {stage === "defense" && defensePlan && (
           <div className="grid gap-5 lg:grid-cols-12">
-            {/* Highlighted Submitted Code */}
             <div className="space-y-3 lg:col-span-6">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white">
-                  Submitted Code{" "}
+                  Submitted Code ({language}){" "}
                   {activeQuestion && (
                     <span className="ml-2 text-xs font-normal text-sky-400">
-                      Highlighting lines {activeQuestion.line_start}–
-                      {activeQuestion.line_end}
+                      Lines {activeQuestion.line_start}–{activeQuestion.line_end}
                     </span>
                   )}
                 </h2>
@@ -711,7 +1062,6 @@ export default function AssessPage() {
                 }
               />
 
-              {/* Concept Checklist */}
               <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-white">
@@ -748,7 +1098,6 @@ export default function AssessPage() {
               </div>
             </div>
 
-            {/* Right: Voice Q&A Interviewer */}
             <div className="space-y-4 lg:col-span-6">
               {activeQuestion && !allQuestionsAnswered ? (
                 <div className="rounded-2xl border border-violet-500/30 bg-slate-900/80 p-5">
@@ -845,7 +1194,6 @@ export default function AssessPage() {
                 </div>
               )}
 
-              {/* Answer history */}
               {qaTranscript.length > 0 && (
                 <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                   <h3 className="text-xs font-semibold text-slate-300">
@@ -879,7 +1227,7 @@ export default function AssessPage() {
               )}
             </div>
           </div>
-        ) : null}
+        )}
       </div>
     </main>
   );

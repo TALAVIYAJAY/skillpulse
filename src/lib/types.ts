@@ -1,3 +1,15 @@
+export type SupportedLanguage = "javascript" | "typescript" | "python";
+
+export interface AuthUser {
+  email: string;
+  name: string;
+}
+
+export interface UserHistory {
+  attempt_count: number;
+  attempted_problem_ids: string[];
+}
+
 export interface TestCase {
   name: string;
   args: unknown[];
@@ -19,9 +31,11 @@ export interface ProblemPayload {
   difficulty: string;
   estimated_minutes: number;
   function_name: string;
+  python_function_name?: string;
   description: string;
   constraints: string[];
   starter_code: string;
+  starter_codes?: Record<SupportedLanguage, string>;
   public_tests: TestCase[];
   hidden_tests: TestCase[];
   hidden_test_count: number;
@@ -104,6 +118,8 @@ export interface TrustCard {
 export interface SessionRecord {
   id: string;
   candidate_label: string;
+  user_email?: string;
+  attempt_number?: number;
   problem_id: string;
   problem_title: string;
   track: string;

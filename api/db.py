@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 _MEMORY_STORE: Dict[str, Dict[str, Any]] = {}
+_MEMORY_USERS: Dict[str, Dict[str, Any]] = {}
 _INIT_DONE = False
 
 
@@ -368,6 +369,28 @@ def ensure_schema() -> None:
                 );
                 """
             )
+            cur.execute(
+                """
+                ALTER TABLE sp_sessions
+                ADD COLUMN IF NOT EXISTS user_email TEXT;
+                """
+            )
+            cur.execute(
+                """
+                ALTER TABLE sp_sessions
+                ADD COLUMN IF NOT EXISTS attempt_number INT NOT NULL DEFAULT 1;
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sp_users (
+                    email TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
             for rec in _seed_demo_records():
                 cur.execute(
                     """
@@ -430,11 +453,13 @@ def save_session(record: Dict[str, Any]) -> Dict[str, Any]:
             cur.execute(
                 """
                 INSERT INTO sp_sessions (
-                    id, candidate_label, problem_id, problem_title, track, language, code,
+                    id, candidate_label, user_email, attempt_number,
+                    problem_id, problem_title, track, language, code,
                     public_passed, public_total, hidden_passed, hidden_total,
                     cues, timeline, defense_plan, qa_transcript, concept_checks, trust_card, is_demo
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s
                 )
@@ -448,6 +473,8 @@ def save_session(record: Dict[str, Any]) -> Dict[str, Any]:
                 (
                     record["id"],
                     record.get("candidate_label", "Anonymous Candidate"),
+                    record.get("user_email"),
+                    int(record.get("attempt_number", 1)),
                     record["problem_id"],
                     record["problem_title"],
                     record["track"],
@@ -500,7 +527,8 @@ def list_sessions(limit: int = 20) -> List[Dict[str, Any]]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, candidate_label, problem_id, problem_title, track, language,
+                SELECT id, candidate_label, user_email, attempt_number,
+                       problem_id, problem_title, track, language,
                        public_passed, public_total, hidden_passed, hidden_total,
                        trust_card, is_demo, created_at, updated_at
                 FROM sp_sessions
@@ -511,5 +539,90 @@ def list_sessions(limit: int = 20) -> List[Dict[str, Any]]:
             )
             rows = cur.fetchall()
             return [_serialize_row(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def create_user(email: str, name: str, password_hash: str) -> Dict[str, Any]:
+    ensure_schema()
+    clean_email = email.strip().lower()
+    if not _db_url():
+        if clean_email in _MEMORY_USERS:
+            raise ValueError("An account with this email already exists.")
+        user = {
+            "email": clean_email,
+            "name": name.strip()[:60],
+            "password_hash": password_hash,
+            "created_at": _now_iso(),
+        }
+        _MEMORY_USERS[clean_email] = user
+        return {"email": user["email"], "name": user["name"], "created_at": user["created_at"]}
+
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT email FROM sp_users WHERE email = %s;", (clean_email,))
+            if cur.fetchone():
+                raise ValueError("An account with this email already exists.")
+            cur.execute(
+                """
+                INSERT INTO sp_users (email, name, password_hash)
+                VALUES (%s, %s, %s)
+                RETURNING email, name, created_at;
+                """,
+                (clean_email, name.strip()[:60], password_hash),
+            )
+            row = cur.fetchone()
+        conn.commit()
+        return _serialize_row(row)
+    finally:
+        conn.close()
+
+
+def get_user(email: str) -> Optional[Dict[str, Any]]:
+    ensure_schema()
+    clean_email = email.strip().lower()
+    if not _db_url():
+        return _MEMORY_USERS.get(clean_email)
+
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT email, name, password_hash, created_at FROM sp_users WHERE email = %s;",
+                (clean_email,),
+            )
+            row = cur.fetchone()
+            return _serialize_row(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_user_history(email: str) -> Dict[str, Any]:
+    """Return problem IDs attempted and total attempt count for an email."""
+    ensure_schema()
+    clean_email = email.strip().lower()
+    if not _db_url():
+        user_rows = [
+            r for r in _MEMORY_STORE.values() if (r.get("user_email") or "").lower() == clean_email
+        ]
+        return {
+            "attempt_count": len(user_rows),
+            "attempted_problem_ids": sorted({r["problem_id"] for r in user_rows}),
+        }
+
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT problem_id FROM sp_sessions WHERE LOWER(user_email) = %s ORDER BY created_at DESC;",
+                (clean_email,),
+            )
+            rows = cur.fetchall()
+            pids = [r["problem_id"] for r in rows]
+            return {
+                "attempt_count": len(pids),
+                "attempted_problem_ids": sorted(set(pids)),
+            }
     finally:
         conn.close()

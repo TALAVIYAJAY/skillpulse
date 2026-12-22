@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ _API_DIR = os.path.dirname(os.path.abspath(__file__))
 if _API_DIR not in sys.path:
     sys.path.insert(0, _API_DIR)
 
+import auth  # noqa: E402
 import db  # noqa: E402
 import gemini_client  # noqa: E402
 import problems  # noqa: E402
@@ -34,6 +35,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
 
 class RandomProblemRequest(BaseModel):
@@ -60,6 +72,64 @@ class AnswerRequest(BaseModel):
 
 class TtsRequest(BaseModel):
     text: str
+
+
+def _require_user(authorization: Optional[str]) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Please sign in to start an assessment.")
+    token = authorization.split(" ", 1)[1].strip()
+    payload = auth.verify_session_token(token)
+    if not payload or not payload.get("email"):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    return payload
+
+
+@app.post("/api/py/auth/signup")
+def signup(req: SignupRequest):
+    email = auth.normalize_email(req.email)
+    name = (req.name or "").strip()
+    password = req.password or ""
+    if not name or len(name) < 2:
+        raise HTTPException(status_code=400, detail="Please enter your full name.")
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    try:
+        user = db.create_user(email=email, name=name, password_hash=auth.hash_password(password))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    token = auth.create_session_token(email=user["email"], name=user["name"])
+    return {
+        "token": token,
+        "user": {"email": user["email"], "name": user["name"]},
+        "history": {"attempt_count": 0, "attempted_problem_ids": []},
+    }
+
+
+@app.post("/api/py/auth/login")
+def login(req: LoginRequest):
+    email = auth.normalize_email(req.email)
+    user = db.get_user(email)
+    if not user or not auth.verify_password(req.password or "", user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    token = auth.create_session_token(email=user["email"], name=user["name"])
+    history = db.get_user_history(user["email"])
+    return {
+        "token": token,
+        "user": {"email": user["email"], "name": user["name"]},
+        "history": history,
+    }
+
+
+@app.get("/api/py/auth/me")
+def get_me(authorization: Optional[str] = Header(default=None)):
+    payload = _require_user(authorization)
+    history = db.get_user_history(payload["email"])
+    return {
+        "user": {"email": payload["email"], "name": payload.get("name", payload["email"])},
+        "history": history,
+    }
 
 
 @app.get("/api/py/health")
@@ -97,8 +167,17 @@ def get_all_problems():
 
 
 @app.post("/api/py/problems/random")
-def get_random_problem(req: RandomProblemRequest):
-    selected = problems.pick_random_problem(exclude_ids=req.exclude_ids)
+def get_random_problem(
+    req: RandomProblemRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    excluded = list(req.exclude_ids or [])
+    if authorization and authorization.lower().startswith("bearer "):
+        payload = auth.verify_session_token(authorization.split(" ", 1)[1].strip())
+        if payload and payload.get("email"):
+            history = db.get_user_history(payload["email"])
+            excluded = sorted(set(excluded) | set(history.get("attempted_problem_ids", [])))
+    selected = problems.pick_random_problem(exclude_ids=excluded)
     return problems.public_problem_payload(selected)
 
 
@@ -111,10 +190,17 @@ def get_problem_by_id(problem_id: str):
 
 
 @app.post("/api/py/sessions/submit")
-def submit_session(req: SubmitSessionRequest):
+def submit_session(
+    req: SubmitSessionRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(authorization)
     prob = problems.PROBLEM_MAP.get(req.problem_id)
     if not prob:
         raise HTTPException(status_code=404, detail="Problem not found")
+
+    history = db.get_user_history(user["email"])
+    attempt_number = int(history.get("attempt_count", 0)) + 1
 
     session_id = uuid.uuid4().hex[:12]
     defense_plan = gemini_client.generate_defense_plan(
@@ -146,7 +232,9 @@ def submit_session(req: SubmitSessionRequest):
 
     record = {
         "id": session_id,
-        "candidate_label": (req.candidate_label or "Anonymous Candidate").strip()[:60],
+        "candidate_label": (user.get("name") or req.candidate_label or user["email"]).strip()[:60],
+        "user_email": user["email"],
+        "attempt_number": attempt_number,
         "problem_id": prob["id"],
         "problem_title": prob["title"],
         "track": prob["track"],

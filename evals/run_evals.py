@@ -16,6 +16,7 @@ API_DIR = os.path.join(ROOT, "api")
 if API_DIR not in sys.path:
     sys.path.insert(0, API_DIR)
 
+import auth  # noqa: E402
 import gemini_client  # noqa: E402
 import problems  # noqa: E402
 import scoring  # noqa: E402
@@ -118,6 +119,22 @@ def main() -> int:
 
     ev_weak = gemini_client._fallback_evaluate_answer("it works", "Core Logic")
     check("Fallback evaluator marks terse answer unverified", ev_weak["status"] == "unverified", str(ev_weak))
+
+    # 4. Auth hashing & HMAC session tokens
+    pw_hash = auth.hash_password("secret123")
+    check("PBKDF2 password verifies correctly", auth.verify_password("secret123", pw_hash))
+    check("PBKDF2 rejects wrong password", not auth.verify_password("wrong", pw_hash))
+    tok = auth.create_session_token("jay@example.com", "Jay")
+    payload = auth.verify_session_token(tok)
+    check("HMAC session token round-trip", bool(payload and payload["email"] == "jay@example.com"))
+    check("HMAC rejects tampered token", auth.verify_session_token(tok + "x") is None)
+
+    # 5. Multi-language starter templates
+    sample_payload = problems.public_problem_payload(problems.PROBLEMS[0], seed=42)
+    check(
+        "Multi-language templates (JS, TS, Python)",
+        all(k in sample_payload["starter_codes"] for k in ("javascript", "typescript", "python")),
+    )
 
     print("=" * 40)
     print(f"RESULT: {PASSED} passed, {FAILED} failed")
