@@ -1,11 +1,11 @@
-"""Public GitHub PR fetcher and custom Proof-of-Work defense generator.
+"""Public GitHub PR fetcher and camera-free, MCQ-free PR Ownership Walkthrough generator.
 
-Supports:
-1. Any public GitHub PR URL (zero OAuth/API key required, capped to ~200 diff lines).
-2. Any private/sanitized code snippet pasted directly in any language (Python, JS, TS, Java, Go, C++, etc.).
-
-Never executes arbitrary untrusted repository code; instead verifies the candidate's
-understanding of their exact lines with 30s Single MCQ + 30s Multi-Select MCQ + 60s Text Defense.
+Distinct from /assess (which is live proctored coding + 478-pt face mesh + MCQs):
+- Zero camera, zero face mesh, zero MCQs.
+- Generates 3 unique diff-grounded open prompts for ANY language or async/backend code:
+  1. explain_change: Explain a specific changed hunk / block in your own words.
+  2. predict_edge:   Predict the exact output / behavior on a tricky edge input.
+  3. modify_twist:   Describe how you'd modify a specific line for a new requirement.
 """
 
 from __future__ import annotations
@@ -128,58 +128,41 @@ def fetch_github_pr(url: str) -> Dict[str, Any]:
 
 
 def _fallback_custom_defense(title: str, code: str) -> Dict[str, Any]:
-    lines = [l for l in (code or "").splitlines() if l.strip()]
     total_lines = max(1, len((code or "").splitlines()))
     mid_end = min(total_lines, 10)
-    has_loop = any(k in code for k in ("for ", "while ", ".map(", ".filter(", ".forEach("))
-    has_branch = any(k in code for k in ("if ", "if(", "else", "switch", "try"))
     return {
         "source": "deterministic-fallback",
         "model": "rule-based",
         "questions": [
             {
                 "id": "q1",
-                "type": "single_mcq",
-                "concept": "Core Logic (MCQ)",
-                "time_limit_sec": 30,
+                "type": "text",
+                "concept": "Explain This Change",
+                "time_limit_sec": 0,
                 "line_start": 1,
                 "line_end": mid_end,
-                "question": f"What is the primary purpose of the logic in '{title}'?",
-                "options": [
-                    "Transforms input data or enforces a specific business rule/validation",
-                    "Only prints debug messages with no logic or return effect",
-                    "Deletes the entire database table unconditionally",
-                    "Installs third-party packages at runtime",
-                ],
-                "correct_indices": [0],
-                "explanation": "The submitted code implements functional logic rather than pure debug/install code.",
+                "question": f"Walk through lines 1–{mid_end} of '{title}': what exact problem does this logic solve and why did you structure it this way?",
+                "what_to_listen_for": "Accurate reference to concrete variables, control flow, and design intent.",
             },
             {
                 "id": "q2",
-                "type": "multi_mcq",
-                "concept": "Edge Cases & Complexity (Multi-Select)",
-                "time_limit_sec": 30,
+                "type": "text",
+                "concept": "Predict Edge-Case Behavior",
+                "time_limit_sec": 0,
                 "line_start": 1,
                 "line_end": min(total_lines, 16),
-                "question": "Which statements accurately reflect the submitted snippet? (Select ALL that apply)",
-                "options": [
-                    f"Contains {len(lines)} non-empty line(s) of code/diff",
-                    "Contains conditional branching (if/else/try)" if has_branch else "Contains sequential statements",
-                    "Contains iteration/looping logic" if has_loop else "Runs in constant-step straight-line code",
-                    "Contains hardcoded plaintext AWS root secret keys",
-                ],
-                "correct_indices": [0, 1, 2],
-                "explanation": "Options 1–3 directly reflect the structure of the submitted snippet.",
+                "question": "Pick one tricky edge input (empty, null, negative, duplicate, or boundary value) and predict the exact output or error this code produces.",
+                "what_to_listen_for": "Correctly traces an actual branch and predicts the concrete result.",
             },
             {
                 "id": "q3",
                 "type": "text",
-                "concept": "Code Ownership (Text)",
-                "time_limit_sec": 60,
+                "concept": "Requirement Twist",
+                "time_limit_sec": 0,
                 "line_start": 1,
                 "line_end": mid_end,
-                "question": f"In 1–2 sentences, explain why you wrote lines 1–{mid_end} of '{title}' this way and mention one edge case it handles (or misses).",
-                "what_to_listen_for": "Accurate reference to actual variable names, control flow, and a concrete edge case.",
+                "question": "If this code had to handle 10x larger inputs or an extra validation rule in production, what specific line(s) would you change and why?",
+                "what_to_listen_for": "Actionable modification tied to specific lines, performance, or safety.",
             },
         ],
     }
@@ -191,7 +174,7 @@ def generate_code_defense_plan(
     language: str = "code",
     cues: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Generate a tailored 30s Single MCQ + 30s Multi-Select MCQ + 60s Text Defense for ANY PR/snippet."""
+    """Generate 3 unique open walkthrough prompts (NO MCQs) grounded in the PR diff / snippet."""
     safe_code = (code or "")[:_MAX_SNIPPET_CHARS]
     api_key = gemini_client._get_api_key()
     if not api_key or len(safe_code.strip()) < 15:
@@ -199,54 +182,49 @@ def generate_code_defense_plan(
 
     numbered = gemini_client._numbered_code(safe_code)
     total_lines = max(1, len(safe_code.splitlines()))
-    prompt = f"""You are a senior engineer verifying whether a candidate actually wrote and understands this code/PR diff.
-
+    prompt = f"""You are a staff engineer running a calm, camera-free, MCQ-free PR ownership walkthrough.
 Title: {title}
 Language: {language}
 Code / Diff (numbered lines):
 {numbered}
 
-Generate EXACTLY 3 targeted questions strictly grounded in the code/diff above:
-1. q1 (single_mcq, 30s): One specific question about what changed, why a line exists, or a bug/edge trap. Exactly 4 plausible options, exactly 1 correct index.
-2. q2 (multi_mcq, 30s): One multi-select question ("Select ALL that apply") about edge cases, complexity, or true properties of this exact code. Exactly 4 options, 2 or 3 correct indices.
-3. q3 (text, 60s): One concise ownership question asking why they made a specific choice referencing actual line numbers/variable names.
+Generate EXACTLY 3 open-ended prompts strictly referencing actual lines/variables in this code:
+1. q1 — concept: "Explain This Change" (ask WHY a specific changed hunk/block works the way it does)
+2. q2 — concept: "Predict Edge-Case Behavior" (give 1 concrete tricky input/case and ask them to predict the EXACT output or behavior)
+3. q3 — concept: "Requirement Twist" (ask how they would modify a specific line if a requirement changed or an edge bug appeared)
 
 Return ONLY valid JSON:
 {{
   "questions": [
     {{
       "id": "q1",
-      "type": "single_mcq",
-      "concept": "Core Logic (MCQ)",
-      "time_limit_sec": 30,
+      "type": "text",
+      "concept": "Explain This Change",
+      "time_limit_sec": 0,
       "line_start": 1,
-      "line_end": {min(total_lines, 12)},
-      "question": "...",
-      "options": ["A", "B", "C", "D"],
-      "correct_indices": [0],
-      "explanation": "1 concise sentence"
+      "line_end": {min(total_lines, 10)},
+      "question": "Specific question citing actual lines or identifiers...",
+      "what_to_listen_for": "Concise grading rubric"
     }},
     {{
       "id": "q2",
-      "type": "multi_mcq",
-      "concept": "Edge Cases & Complexity (Multi-Select)",
-      "time_limit_sec": 30,
+      "type": "text",
+      "concept": "Predict Edge-Case Behavior",
+      "time_limit_sec": 0,
       "line_start": 1,
-      "line_end": {min(total_lines, 15)},
-      "question": "... (Select ALL that apply)",
-      "options": ["A", "B", "C", "D"],
-      "correct_indices": [0, 1, 2],
-      "explanation": "1 concise sentence"
+      "line_end": {min(total_lines, 14)},
+      "question": "Given concrete input X, what does this code return/do and why?",
+      "what_to_listen_for": "Exact predicted behavior"
     }},
     {{
       "id": "q3",
       "type": "text",
-      "concept": "Code Ownership (Text)",
-      "time_limit_sec": 60,
+      "concept": "Requirement Twist",
+      "time_limit_sec": 0,
       "line_start": 1,
       "line_end": {min(total_lines, 12)},
-      "question": "...",
-      "what_to_listen_for": "..."
+      "question": "How would you update line N if requirement Y changed?",
+      "what_to_listen_for": "Concrete code change"
     }}
   ]
 }}"""
@@ -260,15 +238,10 @@ Return ONLY valid JSON:
                 resp = client.models.generate_content(model=model, contents=prompt)
                 parsed = gemini_client._extract_json(getattr(resp, "text", "") or "")
                 qs = parsed.get("questions") if parsed else None
-                if (
-                    isinstance(qs, list)
-                    and len(qs) == 3
-                    and qs[0].get("type") == "single_mcq"
-                    and qs[1].get("type") == "multi_mcq"
-                    and qs[2].get("type") == "text"
-                    and len(qs[0].get("options") or []) == 4
-                    and len(qs[1].get("options") or []) == 4
-                ):
+                if isinstance(qs, list) and len(qs) == 3:
+                    for q in qs:
+                        q["type"] = "text"
+                        q["time_limit_sec"] = 0
                     return {"source": "gemini", "model": model, "questions": qs}
             except Exception:
                 continue
