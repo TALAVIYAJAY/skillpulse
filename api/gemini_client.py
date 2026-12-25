@@ -256,29 +256,62 @@ def generate_defense_plan(
     }
 
 
-def _fallback_evaluate_answer(answer: str, concept: str) -> Dict[str, Any]:
-    words = [w for w in re.findall(r"[a-zA-Z0-9_]+", answer.lower()) if len(w) >= 3]
-    tech_terms = {
-        "loop", "sort", "map", "set", "dict", "array", "list", "queue", "pointer",
-        "window", "index", "null", "none", "empty", "time", "space", "log", "linear",
-        "constant", "edge", "case", "duplicate", "clamp", "expire", "ttl", "page",
-        "slice", "overwrite", "boundary", "inclusive", "head", "ceil", "floor",
+def _fallback_evaluate_answer(answer: str, concept: str, code: str = "", question: str = "") -> Dict[str, Any]:
+    ans_words = set(re.findall(r"[a-zA-Z0-9_]{2,}", answer.lower()))
+    word_list = [w for w in re.findall(r"[a-zA-Z0-9_]+", answer.lower()) if len(w) >= 2]
+    stop = {
+        "the", "and", "for", "that", "this", "with", "from", "into", "will", "would",
+        "have", "has", "was", "were", "are", "not", "but", "can", "use", "used", "using",
+        "like", "just", "when", "then", "also", "more", "than", "very", "its", "it",
     }
-    hits = len(set(words) & tech_terms)
-    if len(words) >= 12 and hits >= 2:
+    meaningful = ans_words - stop
+
+    # General software engineering terms across ANY language or PR
+    tech_terms = {
+        "loop", "sort", "map", "set", "dict", "array", "list", "queue", "pointer", "stack",
+        "window", "index", "null", "none", "empty", "time", "space", "log", "linear",
+        "constant", "edge", "case", "duplicate", "clamp", "expire", "ttl", "page", "slice",
+        "overwrite", "boundary", "inclusive", "head", "ceil", "floor", "round", "precision",
+        "decimal", "float", "floating", "binary", "drift", "math", "nan", "infinity", "finite",
+        "guard", "validate", "validation", "input", "output", "return", "returns", "error",
+        "exception", "async", "await", "promise", "cache", "mutex", "lock", "hash", "token",
+        "auth", "state", "scale", "scaling", "shift", "shifting", "value", "values", "number",
+        "string", "object", "type", "check", "checked", "condition", "branch", "negative",
+        "zero", "overflow", "underflow", "memory", "complexity", "handle", "handles", "safe",
+        "safely", "fix", "fixes", "bug", "test", "before", "after", "instead", "prevent",
+        "avoids", "insert", "inserting", "target", "complement", "sum", "pair", "lookup",
+    }
+
+    # Dynamically extract identifiers & symbols from the candidate's actual PR/code!
+    code_tokens = set(re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{2,}", (code + " " + question).lower())) - stop
+    code_hits = len(meaningful & code_tokens)
+    tech_hits = len(meaningful & tech_terms)
+    total_hits = len(meaningful & (tech_terms | code_tokens))
+    has_concrete_value = bool(re.search(r"\d+|\([^\)]*\)|\[[^\]]*\]", answer))
+
+    if len(word_list) >= 12 and (total_hits >= 3 or (code_hits >= 2 and has_concrete_value)):
+        score = min(94, 78 + min(16, total_hits * 2))
         return {
             "source": "deterministic-fallback",
             "status": "verified",
-            "score": 88,
-            "feedback": f"Clear explanation covering concrete technical details for {concept}.",
+            "score": score,
+            "feedback": f"Strong, specific explanation for {concept} referencing concrete code behavior and reasoning.",
             "follow_up": "",
         }
-    if len(words) >= 8 and hits >= 1:
+    if len(word_list) >= 8 and (total_hits >= 2 or has_concrete_value):
         return {
             "source": "deterministic-fallback",
             "status": "needs_clarity",
-            "score": 55,
-            "feedback": f"Partially addresses {concept}, but needs more specific reasoning or edge-case detail.",
+            "score": 68,
+            "feedback": f"Good, accurate direction on {concept}. Adding a bit more detail on trade-offs strengthens it further.",
+            "follow_up": "",
+        }
+    if len(word_list) >= 5 and tech_hits >= 1:
+        return {
+            "source": "deterministic-fallback",
+            "status": "needs_clarity",
+            "score": 48,
+            "feedback": f"Partially addresses {concept}, though brief — reference exact lines or inputs for full credit.",
             "follow_up": "",
         }
     return {
@@ -354,7 +387,7 @@ def evaluate_defense_answer(
     api_key = _get_api_key()
     concept = str(question.get("concept", "Core Logic"))
     if not api_key or len(answer.strip()) < 3:
-        return _fallback_evaluate_answer(answer, concept)
+        return _fallback_evaluate_answer(answer, concept, code, str(question.get("question", "")))
 
     prompt = f"""You are grading a candidate's answer to a technical code-defense question.
 Be STRICT about correctness: wrong, vague, joke, or irrelevant answers MUST be marked "unverified" with score 0–25.
@@ -401,7 +434,7 @@ Return ONLY valid JSON:
     except Exception:
         pass
 
-    return _fallback_evaluate_answer(answer, concept)
+    return _fallback_evaluate_answer(answer, concept, code, str(question.get("question", "")))
 
 
 def transcribe_audio_base64(audio_base64: str, mime_type: str = "audio/webm") -> Dict[str, Any]:
