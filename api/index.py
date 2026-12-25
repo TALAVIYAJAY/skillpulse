@@ -72,6 +72,10 @@ class AnswerRequest(BaseModel):
     selected_indices: Optional[List[int]] = None
 
 
+class BatchFinalizeRequest(BaseModel):
+    answers: List[AnswerRequest] = Field(default_factory=list)
+
+
 class TtsRequest(BaseModel):
     text: str
 
@@ -407,6 +411,55 @@ def answer_question(session_id: str, req: AnswerRequest):
         "evaluation": evaluation,
         "concept_checks": concept_checks,
         "qa_transcript": qa_list,
+        "trust_card": trust_card,
+    }
+
+
+@app.post("/api/py/sessions/{session_id}/batch-finalize")
+def batch_finalize_session(session_id: str, req: BatchFinalizeRequest):
+    """Evaluate ALL submitted answers + integrity in ONE single Gemini API call."""
+    session = db.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    questions = (session.get("defense_plan") or {}).get("questions") or []
+    submitted_map = {
+        a.question_id: {"answer": a.answer, "selected_indices": a.selected_indices or []}
+        for a in req.answers
+    }
+    is_walkthrough = str(session.get("problem_id", "")).startswith("custom-")
+    prob = problems.PROBLEM_MAP.get(session["problem_id"], {})
+
+    batched = gemini_client.batch_evaluate_session(
+        problem_title=session["problem_title"],
+        code=session.get("code", ""),
+        questions=questions,
+        submitted_answers=submitted_map,
+        cues=session.get("cues") or {},
+        reference_solution=prob.get("reference_solution", ""),
+        include_integrity=not is_walkthrough,
+    )
+
+    trust_card = scoring.compute_trust_card(
+        public_passed=session.get("public_passed", 0),
+        public_total=session.get("public_total", 0),
+        hidden_passed=session.get("hidden_passed", 0),
+        hidden_total=session.get("hidden_total", 0),
+        cues=session.get("cues") or {},
+        concept_checks=batched["concept_checks"],
+        submitted_code=session.get("code", ""),
+        integrity_review=batched.get("integrity_review"),
+    )
+
+    session["qa_transcript"] = batched["qa_transcript"]
+    session["concept_checks"] = batched["concept_checks"]
+    session["trust_card"] = trust_card
+    db.save_session(session)
+
+    return {
+        "session_id": session_id,
+        "qa_transcript": batched["qa_transcript"],
+        "concept_checks": batched["concept_checks"],
         "trust_card": trust_card,
     }
 

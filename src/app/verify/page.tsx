@@ -48,6 +48,9 @@ export default function VerifyPage() {
   const [evaluating, setEvaluating] = useState(false);
   const [qaTranscript, setQaTranscript] = useState<QAEntry[]>([]);
   const [conceptChecks, setConceptChecks] = useState<ConceptCheck[]>([]);
+  const [savedAnswers, setSavedAnswers] = useState<
+    Array<{ question_id: string; answer: string }>
+  >([]);
 
   useEffect(() => {
     const saved = localStorage.getItem(TOKEN_KEY);
@@ -121,6 +124,7 @@ export default function VerifyPage() {
       setDefensePlan(data.defense_plan);
       setConceptChecks(data.concept_checks);
       setQaTranscript([]);
+      setSavedAnswers([]);
       setQIndex(0);
       setAnswerText("");
       setStage("walkthrough");
@@ -135,34 +139,37 @@ export default function VerifyPage() {
 
   const handleSubmitResponse = async () => {
     if (!sessionId || !activeQuestion || !answerText.trim() || evaluating) return;
-    setEvaluating(true);
     setErrorMsg(null);
+    const updatedAnswers = [
+      ...savedAnswers.filter((a) => a.question_id !== activeQuestion.id),
+      { question_id: activeQuestion.id, answer: answerText.trim() },
+    ];
+    setSavedAnswers(updatedAnswers);
+    setAnswerText("");
+
+    const nextIdx = qIndex + 1;
+    const total = defensePlan?.questions?.length || 0;
+    if (nextIdx < total) {
+      // Instant local step advance — ZERO Gemini API calls until the very end!
+      setQIndex(nextIdx);
+      return;
+    }
+
+    // Single batch Gemini grading call for ALL 3 answers at once!
+    setEvaluating(true);
     try {
-      const res = await fetch(`/api/py/sessions/${sessionId}/answer`, {
+      const res = await fetch(`/api/py/sessions/${sessionId}/batch-finalize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question_id: activeQuestion.id,
-          answer: answerText.trim(),
-        }),
+        body: JSON.stringify({ answers: updatedAnswers }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Could not evaluate response.");
+      if (!res.ok) throw new Error(data.detail || "Could not evaluate walkthrough.");
       setQaTranscript(data.qa_transcript);
       setConceptChecks(data.concept_checks);
-      setAnswerText("");
-
-      const nextIdx = qIndex + 1;
-      if (nextIdx < (defensePlan?.questions?.length || 0)) {
-        setQIndex(nextIdx);
-      } else {
-        await fetch(`/api/py/sessions/${sessionId}/finalize`, { method: "POST" }).catch(
-          () => undefined
-        );
-        setStage("summary");
-      }
+      setStage("summary");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Error evaluating response.");
+      setErrorMsg(err instanceof Error ? err.message : "Error evaluating walkthrough.");
     } finally {
       setEvaluating(false);
     }
@@ -384,7 +391,7 @@ export default function VerifyPage() {
                   <div
                     key={q.id}
                     className={`flex-1 rounded-lg border px-2.5 py-2 text-[10px] font-medium ${
-                      idx < qaTranscript.length
+                      idx < savedAnswers.length
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                         : idx === qIndex
                         ? "border-sky-400 bg-sky-500/15 text-sky-200"
@@ -433,25 +440,10 @@ export default function VerifyPage() {
                 </div>
               </div>
 
-              {qaTranscript.length > 0 && (
-                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                  <div className="text-xs font-semibold text-slate-300">
-                    Completed Prompts ({qaTranscript.length}/3)
-                  </div>
-                  {qaTranscript.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs"
-                    >
-                      <div className="flex justify-between">
-                        <span className="font-semibold text-emerald-300">
-                          {item.concept}
-                        </span>
-                        <span className="text-slate-300">{item.score}/100</span>
-                      </div>
-                      <p className="mt-1 text-slate-400">{item.feedback}</p>
-                    </div>
-                  ))}
+              {savedAnswers.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400">
+                  Saved locally ({savedAnswers.length}/3) — graded together in{" "}
+                  <strong className="text-emerald-300">1 single AI call</strong> when you finish.
                 </div>
               )}
             </div>

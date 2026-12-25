@@ -581,6 +581,203 @@ Only set cheating_detected=true if risk is "high" (clear strong pattern of exter
     }
 
 
+def batch_evaluate_session(
+    problem_title: str,
+    code: str,
+    questions: List[Dict[str, Any]],
+    submitted_answers: Dict[str, Dict[str, Any]],
+    cues: Dict[str, Any],
+    reference_solution: str = "",
+    include_integrity: bool = True,
+) -> Dict[str, Any]:
+    """Evaluate ALL submitted answers + optional integrity check in ONE single Gemini API call.
+
+    - MCQs are always graded 100% deterministically (zero LLM error).
+    - All open text answers + integrity log review are batched into 1 Gemini REST request.
+    - Falls back cleanly per question if Gemini is busy or rate-limited.
+    """
+    mcq_results: Dict[str, Dict[str, Any]] = {}
+    text_questions: List[Dict[str, Any]] = []
+
+    for q in questions:
+        qid = str(q.get("id", ""))
+        sub = submitted_answers.get(qid) or {}
+        if q.get("type") in ("single_mcq", "multi_mcq"):
+            mcq_results[qid] = evaluate_mcq_answer(q, sub.get("selected_indices") or [])
+        else:
+            text_questions.append(q)
+
+    # Pre-compute deterministic hard integrity flags
+    tab_switches = int(cues.get("tab_switches", 0) or 0)
+    paste_bursts = int(cues.get("large_paste_count", 0) or 0)
+    offscreen_sec = float(cues.get("offscreen_gaze_sec", 0) or 0)
+    second_face = int(cues.get("second_face_events", 0) or 0)
+    hard_flags: List[str] = []
+    if include_integrity:
+        if second_face >= 1:
+            hard_flags.append(f"second face detected ({second_face}x)")
+        if tab_switches >= 1:
+            hard_flags.append(f"tab switch during exam ({tab_switches}x)")
+        if paste_bursts >= 1:
+            hard_flags.append(f"large paste detected ({paste_bursts}x)")
+        if offscreen_sec >= 20.0:
+            hard_flags.append(f"prolonged off-screen gaze ({offscreen_sec:.1f}s)")
+
+    text_evals: Dict[str, Dict[str, Any]] = {}
+    integrity_review: Optional[Dict[str, Any]] = None
+
+    if hard_flags and include_integrity:
+        integrity_review = {
+            "source": "rule+ai",
+            "cheating_detected": True,
+            "risk": "high",
+            "summary": "Integrity gate failed: " + ", ".join(hard_flags) + ".",
+        }
+
+    api_key = _get_api_key()
+    if api_key and (text_questions or (include_integrity and not integrity_review)):
+        q_blocks = []
+        for q in text_questions:
+            qid = str(q.get("id", ""))
+            ans = str((submitted_answers.get(qid) or {}).get("answer", "")).strip()
+            q_blocks.append(
+                f"ID: {qid}\nConcept: {q.get('concept')}\nQuestion: {q.get('question')}\n"
+                f"Rubric: {q.get('what_to_listen_for', '')}\nCandidate Answer: {ans or '(No answer)'}"
+            )
+        irreg = cues.get("irregularity_log") or []
+        irreg_text = "\n".join(f"- {e}" for e in irreg[:10]) if irreg else "None recorded"
+        prompt = f"""Evaluate ALL candidate text answers AND session integrity in ONE response.
+Be fair to strong technical explanations referencing actual code, and STRICT (0-25, "unverified") on wrong, empty, or joke answers.
+
+Title: {problem_title}
+Reference solution (if applicable):
+{reference_solution or 'N/A'}
+
+Code / Diff:
+{_numbered_code(code)[:4500]}
+
+Open Text Answers to Grade:
+{chr(10).join(q_blocks) if q_blocks else 'None'}
+
+Session Irregularity Log (zero video stored):
+{irreg_text}
+Numeric cues: pastes={paste_bursts}, tab_switches={tab_switches}, offscreen_sec={offscreen_sec:.1f}, second_face={second_face}
+
+Return ONLY valid JSON:
+{{
+  "answers": {{
+    "<question_id>": {{
+      "status": "verified" | "needs_clarity" | "unverified",
+      "score": 0 to 100,
+      "feedback": "1 concise sentence"
+    }}
+  }},
+  "integrity": {{
+    "risk": "low" | "moderate" | "high",
+    "cheating_detected": true | false,
+    "summary": "1 concise factual sentence"
+  }}
+}}"""
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=api_key)
+            for model in TEXT_MODELS:
+                try:
+                    resp = client.models.generate_content(model=model, contents=prompt)
+                    parsed = _extract_json(getattr(resp, "text", "") or "")
+                    if not parsed:
+                        continue
+                    raw_answers = parsed.get("answers") or {}
+                    for q in text_questions:
+                        qid = str(q.get("id", ""))
+                        ev = raw_answers.get(qid)
+                        if isinstance(ev, dict) and ev.get("status") in ("verified", "needs_clarity", "unverified"):
+                            text_evals[qid] = {
+                                "source": "gemini-batch",
+                                "model": model,
+                                "status": ev["status"],
+                                "score": max(0, min(100, int(ev.get("score", 0)))),
+                                "feedback": str(ev.get("feedback", "")).strip() or "Reviewed.",
+                                "follow_up": "",
+                            }
+                    if include_integrity and not integrity_review:
+                        raw_int = parsed.get("integrity") or {}
+                        if raw_int.get("risk") in ("low", "moderate", "high"):
+                            high = raw_int["risk"] == "high" or bool(raw_int.get("cheating_detected", False))
+                            integrity_review = {
+                                "source": "gemini-batch",
+                                "model": model,
+                                "cheating_detected": high,
+                                "risk": "high" if high else raw_int["risk"],
+                                "summary": str(raw_int.get("summary", "")).strip() or "Integrity reviewed.",
+                            }
+                    break
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    # Fallback for any text question Gemini didn't return
+    for q in text_questions:
+        qid = str(q.get("id", ""))
+        if qid not in text_evals:
+            ans = str((submitted_answers.get(qid) or {}).get("answer", "")).strip()
+            text_evals[qid] = _fallback_evaluate_answer(
+                ans,
+                str(q.get("concept", "Explanation")),
+                code,
+                str(q.get("question", "")),
+            )
+
+    if include_integrity and not integrity_review:
+        integrity_review = {
+            "source": "deterministic-fallback",
+            "cheating_detected": False,
+            "risk": "low",
+            "summary": "No severe integrity violations detected in local camera logs.",
+        }
+
+    # Combine in question order
+    qa_transcript: List[Dict[str, Any]] = []
+    concept_checks: List[Dict[str, Any]] = []
+    for q in questions:
+        qid = str(q.get("id", ""))
+        sub = submitted_answers.get(qid) or {}
+        ev = mcq_results[qid] if qid in mcq_results else text_evals[qid]
+        if q.get("type") in ("single_mcq", "multi_mcq"):
+            opts = q.get("options") or []
+            chosen = [opts[i] for i in (sub.get("selected_indices") or []) if 0 <= i < len(opts)]
+            disp = "; ".join(chosen) if chosen else "(No selection)"
+        else:
+            disp = str(sub.get("answer", "")).strip()[:2000]
+        qa_transcript.append(
+            {
+                "question_id": qid,
+                "concept": q.get("concept", "Concept"),
+                "question": q.get("question", ""),
+                "answer": disp,
+                "status": ev["status"],
+                "score": ev["score"],
+                "feedback": ev["feedback"],
+                "follow_up": "",
+            }
+        )
+        concept_checks.append(
+            {
+                "concept": q.get("concept", "Concept"),
+                "status": ev["status"],
+                "score": ev["score"],
+            }
+        )
+
+    return {
+        "qa_transcript": qa_transcript,
+        "concept_checks": concept_checks,
+        "integrity_review": integrity_review,
+    }
+
+
 def synthesize_tts_base64(text: str) -> Dict[str, Any]:
     """Generate natural studio-quality speech using Gemini TTS ('Kore') wrapped as playable WAV."""
     api_key = _get_api_key()

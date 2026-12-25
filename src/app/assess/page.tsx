@@ -102,6 +102,9 @@ export default function AssessPage() {
   const [answerText, setAnswerText] = useState("");
   const [evaluating, setEvaluating] = useState(false);
   const [qaTranscript, setQaTranscript] = useState<QAEntry[]>([]);
+  const [savedAnswers, setSavedAnswers] = useState<
+    Array<{ question_id: string; answer: string; selected_indices?: number[] }>
+  >([]);
   const [conceptChecks, setConceptChecks] = useState<ConceptCheck[]>([]);
   const [trustCard, setTrustCard] = useState<TrustCard | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -524,6 +527,7 @@ export default function AssessPage() {
       setQIndex(0);
       setSelectedIndices([]);
       setAnswerText("");
+      setSavedAnswers([]);
       qAutoSubmittedRef.current = -1;
       setQTimeLeft(data.defense_plan?.questions?.[0]?.time_limit_sec || 30);
       setCameraEnabled(false);
@@ -537,7 +541,7 @@ export default function AssessPage() {
   const activeQuestion = defensePlan?.questions?.[qIndex] || null;
   const allQuestionsAnswered =
     Boolean(defensePlan) &&
-    qaTranscript.length >= (defensePlan?.questions?.length || 0);
+    savedAnswers.length >= (defensePlan?.questions?.length || 0);
 
   const toggleOption = (idx: number) => {
     if (!activeQuestion) return;
@@ -559,38 +563,47 @@ export default function AssessPage() {
       if (!isMcq && !answerText.trim()) return;
     }
 
+    const updatedAnswers = [
+      ...savedAnswers.filter((a) => a.question_id !== activeQuestion.id),
+      {
+        question_id: activeQuestion.id,
+        answer: isMcq ? "" : answerText.trim(),
+        selected_indices: isMcq ? selectedIndices : undefined,
+      },
+    ];
+    setSavedAnswers(updatedAnswers);
+    setAnswerText("");
+    setSelectedIndices([]);
+
+    const nextIdx = qIndex + 1;
+    const total = defensePlan?.questions?.length || 0;
+    if (nextIdx < total) {
+      // Instant local transition — ZERO Gemini calls until final submit!
+      setQIndex(nextIdx);
+      setQTimeLeft(defensePlan?.questions?.[nextIdx]?.time_limit_sec || 30);
+      return;
+    }
+
+    // Single batch Gemini call grades ALL answers + integrity together!
     setEvaluating(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/py/sessions/${sessionId}/answer`, {
+      const res = await fetch(`/api/py/sessions/${sessionId}/batch-finalize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question_id: activeQuestion.id,
-          answer: isMcq ? "" : answerText.trim(),
-          selected_indices: isMcq ? selectedIndices : undefined,
-        }),
+        body: JSON.stringify({ answers: updatedAnswers }),
       });
       if (!res.ok) throw new Error(`Evaluation failed (HTTP ${res.status})`);
       const data = await res.json();
       setQaTranscript(data.qa_transcript);
       setConceptChecks(data.concept_checks);
       setTrustCard(data.trust_card);
-      setAnswerText("");
-      setSelectedIndices([]);
-
-      const nextIdx = qIndex + 1;
-      const total = defensePlan?.questions?.length || 0;
-      if (nextIdx < total) {
-        setQIndex(nextIdx);
-        setQTimeLeft(defensePlan?.questions?.[nextIdx]?.time_limit_sec || 30);
-      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not evaluate answer.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not evaluate answers.");
     } finally {
       setEvaluating(false);
     }
-  }, [sessionId, activeQuestion, evaluating, selectedIndices, answerText, qIndex, defensePlan]);
+  }, [sessionId, activeQuestion, evaluating, selectedIndices, answerText, savedAnswers, qIndex, defensePlan]);
 
   // Per-question countdown timer (30s MCQ, 30s Multi-MCQ, 60s Text)
   useEffect(() => {
@@ -614,9 +627,6 @@ export default function AssessPage() {
 
   const handleOpenReport = async () => {
     if (!sessionId) return;
-    await fetch(`/api/py/sessions/${sessionId}/finalize`, { method: "POST" }).catch(
-      () => undefined
-    );
     router.push(`/report/${sessionId}`);
   };
 
