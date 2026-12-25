@@ -403,8 +403,104 @@ export default function HomePage() {
               const walkthroughs = mySessions.filter((s) =>
                 s.problem_id?.startsWith("custom-")
               );
+              const passCount = liveAssessments.filter(
+                (s) => s.trust_card?.verdict === "PASS"
+              ).length;
+              const passRate = liveAssessments.length
+                ? Math.round((passCount / liveAssessments.length) * 100)
+                : 0;
+              const avgWalk = walkthroughs.length
+                ? Math.round(
+                    walkthroughs.reduce(
+                      (sum, s) => sum + (s.trust_card?.total_score ?? 0),
+                      0
+                    ) / walkthroughs.length
+                  )
+                : 0;
               return (
                 <div className="space-y-5">
+                  {/* Compact Pure-SVG Progress Overview Charts */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-white">
+                          Assessment Progress
+                        </span>
+                        <span className="font-mono text-sky-300">
+                          {passRate}% PASS ({passCount}/{liveAssessments.length})
+                        </span>
+                      </div>
+                      {liveAssessments.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">
+                          Complete a Two Sum run to plot score trends.
+                        </p>
+                      ) : (
+                        <div className="flex h-16 items-end gap-2 pt-2">
+                          {liveAssessments
+                            .slice(0, 8)
+                            .reverse()
+                            .map((s) => {
+                              const sc = s.trust_card?.total_score ?? 0;
+                              const isP = s.trust_card?.verdict === "PASS";
+                              return (
+                                <div
+                                  key={s.id}
+                                  className="flex flex-1 flex-col items-center gap-1"
+                                  title={`${s.problem_title}: ${sc}/100 (${isP ? "PASS" : "FAIL"})`}
+                                >
+                                  <div
+                                    className={`w-full rounded-t ${
+                                      isP ? "bg-emerald-400" : "bg-rose-400/80"
+                                    }`}
+                                    style={{ height: `${Math.max(8, Math.round(sc * 0.48))}px` }}
+                                  />
+                                  <span className="text-[9px] text-slate-500">{sc}</span>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-white">
+                          PR Walkthrough Progress
+                        </span>
+                        <span className="font-mono text-emerald-300">
+                          Avg {avgWalk}/100 ({walkthroughs.length})
+                        </span>
+                      </div>
+                      {walkthroughs.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">
+                          Complete a PR/snippet walkthrough to track understanding.
+                        </p>
+                      ) : (
+                        <div className="flex h-16 items-end gap-2 pt-2">
+                          {walkthroughs
+                            .slice(0, 8)
+                            .reverse()
+                            .map((s) => {
+                              const sc = s.trust_card?.total_score ?? 0;
+                              return (
+                                <div
+                                  key={s.id}
+                                  className="flex flex-1 flex-col items-center gap-1"
+                                  title={`${s.problem_title}: ${sc}/100`}
+                                >
+                                  <div
+                                    className="w-full rounded-t bg-gradient-to-t from-sky-500 to-emerald-400"
+                                    style={{ height: `${Math.max(8, Math.round(sc * 0.48))}px` }}
+                                  />
+                                  <span className="text-[9px] text-slate-500">{sc}</span>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   <div>
                     <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
                       My Live Assessments ({liveAssessments.length})

@@ -60,6 +60,152 @@ export default function ReportPage() {
   }
 
   const tc = session.trust_card;
+  const isWalkthrough = Boolean(session.problem_id?.startsWith("custom-"));
+
+  if (isWalkthrough) {
+    const qa = session.qa_transcript || [];
+    const avgScore = qa.length
+      ? Math.round(qa.reduce((sum, item) => sum + (item.score || 0), 0) / qa.length)
+      : tc.total_score || 0;
+    const radius = 42;
+    const circ = 2 * Math.PI * radius;
+    const dashOffset = circ - (Math.max(0, Math.min(100, avgScore)) / 100) * circ;
+
+    return (
+      <main className="min-h-screen bg-[#090d16] px-4 py-8 sm:px-6">
+        <div className="mx-auto max-w-5xl space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Home
+              </Link>
+              <span className="text-slate-700">|</span>
+              <span className="text-xs text-slate-400">
+                Code Ownership Report · <code className="text-slate-300">{session.id}</code>
+              </span>
+            </div>
+            <Link
+              href="/verify"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              Walk Through Another PR
+            </Link>
+          </header>
+
+          {/* Hero with SVG Radial Understanding Gauge */}
+          <section className="rounded-2xl border border-emerald-500/30 bg-slate-900/75 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-6">
+              <div>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {session.problem_id === "custom-pr" ? "Public PR Walkthrough" : "Private Snippet Walkthrough"}
+                  </span>
+                  <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
+                    {session.language}
+                  </span>
+                </div>
+                <h1 className="text-2xl font-bold text-white">
+                  {session.problem_title}
+                </h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  Author: <span className="text-slate-200">{session.candidate_label}</span> · Camera-free · No cheating labels applied
+                </p>
+              </div>
+
+              <div className="relative flex h-28 w-28 items-center justify-center rounded-2xl border border-slate-800 bg-slate-950">
+                <svg className="h-24 w-24 -rotate-90" viewBox="0 0 100 100">
+                  <circle cx="50" cy="50" r={radius} fill="none" stroke="#1e293b" strokeWidth="8" />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={radius}
+                    fill="none"
+                    stroke={avgScore >= 70 ? "#34d399" : avgScore >= 40 ? "#38bdf8" : "#f59e0b"}
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={circ}
+                    strokeDashoffset={dashOffset}
+                  />
+                </svg>
+                <div className="absolute text-center">
+                  <div className="text-2xl font-extrabold text-white">{avgScore}</div>
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500">
+                    / 100
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3-Prompt Understanding Bar Chart */}
+            {qa.length > 0 && (
+              <div className="mt-6 space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-4">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  Prompt-by-Prompt Understanding Breakdown
+                </h2>
+                {qa.map((item, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-200">{item.concept}</span>
+                      <span className="font-mono text-emerald-300">{item.score}/100</span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400"
+                        style={{ width: `${Math.max(2, Math.min(100, item.score))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Code / Diff Snapshot */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+            <h2 className="mb-3 text-sm font-semibold text-white">
+              Reviewed Code / Diff
+            </h2>
+            <pre className="max-h-80 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-200">
+              {session.code}
+            </pre>
+          </section>
+
+          {/* Walkthrough Responses */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+            <h2 className="mb-4 text-sm font-semibold text-white">
+              Walkthrough Feedback
+            </h2>
+            {qa.length === 0 ? (
+              <p className="text-xs text-slate-400">No walkthrough responses recorded.</p>
+            ) : (
+              <div className="space-y-3">
+                {qa.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-emerald-300">{item.concept}</span>
+                      <span className="font-semibold text-white">{item.score}/100</span>
+                    </div>
+                    <p className="mt-1.5 font-medium text-white">Q: {item.question}</p>
+                    <p className="mt-1 text-slate-300">A: {item.answer}</p>
+                    <p className="mt-1.5 text-slate-400">Review: {item.feedback}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
   const verdict = tc.verdict || (tc.total_score >= 70 && !tc.cheating_flagged ? "PASS" : "FAIL");
   const isPass = verdict === "PASS";
   const badgeStyle = isPass
