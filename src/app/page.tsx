@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Code2,
   Database,
+  Eye,
   FileCheck2,
   Loader2,
   Lock,
@@ -262,6 +263,97 @@ export default function HomePage() {
               Passing requires both score &ge; 70/100 and a clean integrity
               check — any tab switch, large paste, or second face fails.
             </p>
+          </div>
+        </section>
+
+        {/* Section: Assessment Rules & Verdict Criteria */}
+        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-white">
+              Assessment Rules &amp; Verdict Criteria
+            </h2>
+            <p className="text-xs text-slate-400">
+              Clear rules evaluated before issuing a final{" "}
+              <strong className="text-emerald-300">PASS</strong> or{" "}
+              <strong className="text-rose-300">FAIL</strong> Trust Card.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            {/* Pass Criteria */}
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+              <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                How to Pass (PASS)
+              </div>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-300">
+                <li>
+                  • Score <strong className="text-white">&ge; 70 / 100</strong>{" "}
+                  (Code 35 · Defense 45 · Signals 20)
+                </li>
+                <li>
+                  • Pass at least <strong className="text-white">1 hidden test</strong>{" "}
+                  with real logic (empty/<code>{"{}"}</code> scores 0)
+                </li>
+                <li>
+                  • Complete the <strong className="text-white">2-min defense</strong>{" "}
+                  (30s single MCQ · 30s multi-select · 60s text)
+                </li>
+                <li>• Zero integrity violations during Stage 1</li>
+              </ul>
+            </div>
+
+            {/* Disqualification Rules */}
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/5 p-4">
+              <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-rose-300">
+                <XCircle className="h-4 w-4 shrink-0" />
+                Instant Disqualification (FAIL)
+              </div>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-300">
+                <li>
+                  • <strong className="text-white">Tab switch</strong> during
+                  coding (&ge; 1&times;)
+                </li>
+                <li>
+                  • <strong className="text-white">Large paste</strong>{" "}
+                  (&ge; 80 chars, &ge; 1&times;)
+                </li>
+                <li>
+                  • <strong className="text-white">2+ faces</strong> detected in
+                  camera frame (&ge; 1&times;)
+                </li>
+                <li>
+                  • <strong className="text-white">Off-screen gaze</strong>{" "}
+                  &ge; 20.0s total or high AI cheating risk{" "}
+                  <span className="text-rose-300">(overrides high score)</span>
+                </li>
+              </ul>
+            </div>
+
+            {/* Supporting Context */}
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+              <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-amber-300">
+                <Eye className="h-4 w-4 shrink-0" />
+                Context Only (Not Auto-Fail)
+              </div>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-300">
+                <li>
+                  • Head turns (<code className="text-amber-200">LEFT</code> /{" "}
+                  <code className="text-amber-200">RIGHT</code> /{" "}
+                  <code className="text-amber-200">UP</code> /{" "}
+                  <code className="text-amber-200">DOWN</code> held &ge; 0.8s)
+                </li>
+                <li>• Normal typing glances, blinks &amp; camera angle shifts</li>
+                <li>
+                  • Reviewed as <strong className="text-white">supporting context</strong>{" "}
+                  by Gemini AI at submission
+                </li>
+                <li>
+                  • <strong className="text-emerald-300">Zero video</strong>,
+                  audio, or screen recording ever stored
+                </li>
+              </ul>
+            </div>
           </div>
         </section>
 
