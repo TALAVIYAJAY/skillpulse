@@ -33,6 +33,7 @@ interface HealthResponse {
 
 interface SessionSummary {
   id: string;
+  problem_id?: string;
   candidate_label: string;
   problem_title: string;
   track: string;
@@ -395,41 +396,109 @@ export default function HomePage() {
               </Link>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {mySessions.map((s) => {
-                const isPass = s.trust_card?.verdict === "PASS";
-                return (
-                  <Link
-                    key={s.id}
-                    href={`/report/${s.id}`}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
-                  >
-                    <div>
-                      <div
-                        className={`text-[11px] font-semibold ${
-                          isPass ? "text-emerald-300" : "text-rose-300"
-                        }`}
-                      >
-                        {s.trust_card?.verdict || (isPass ? "PASS" : "FAIL")} ·{" "}
-                        {s.trust_card?.total_score ?? 0}/100
-                        {s.trust_card?.cheating_flagged ? " · Integrity Flag" : ""}
+            (() => {
+              const liveAssessments = mySessions.filter(
+                (s) => !s.problem_id?.startsWith("custom-")
+              );
+              const walkthroughs = mySessions.filter((s) =>
+                s.problem_id?.startsWith("custom-")
+              );
+              return (
+                <div className="space-y-5">
+                  <div>
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      My Live Assessments ({liveAssessments.length})
+                    </h3>
+                    {liveAssessments.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No live coding exams yet.
+                      </p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {liveAssessments.map((s) => {
+                          const isPass = s.trust_card?.verdict === "PASS";
+                          return (
+                            <Link
+                              key={s.id}
+                              href={`/report/${s.id}`}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/40"
+                            >
+                              <div>
+                                <div
+                                  className={`text-[11px] font-semibold ${
+                                    isPass ? "text-emerald-300" : "text-rose-300"
+                                  }`}
+                                >
+                                  {s.trust_card?.verdict || (isPass ? "PASS" : "FAIL")} ·{" "}
+                                  {s.trust_card?.total_score ?? 0}/100
+                                  {s.trust_card?.cheating_flagged
+                                    ? " · Integrity Flag"
+                                    : ""}
+                                </div>
+                                <div className="mt-0.5 text-sm font-semibold text-white">
+                                  {s.problem_title}{" "}
+                                  <span className="text-xs font-normal text-slate-400">
+                                    ({s.language || "js"})
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-xs text-slate-400">
+                                  Public {s.public_passed}/{s.public_total} · Hidden{" "}
+                                  {s.hidden_passed}/{s.hidden_total}
+                                </div>
+                              </div>
+                              <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
+                            </Link>
+                          );
+                        })}
                       </div>
-                      <div className="mt-0.5 text-sm font-semibold text-white">
-                        {s.problem_title}{" "}
-                        <span className="text-xs font-normal text-slate-400">
-                          ({s.language || "js"})
-                        </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      My PR &amp; Code Walkthroughs ({walkthroughs.length})
+                    </h3>
+                    {walkthroughs.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No PR or snippet walkthroughs yet.{" "}
+                        <Link
+                          href="/verify"
+                          className="text-emerald-400 hover:underline"
+                        >
+                          Try one →
+                        </Link>
+                      </p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {walkthroughs.map((s) => (
+                          <Link
+                            key={s.id}
+                            href={`/report/${s.id}`}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 transition hover:border-emerald-500/40"
+                          >
+                            <div>
+                              <div className="text-[11px] font-semibold text-emerald-300">
+                                {s.problem_id === "custom-pr"
+                                  ? "Public PR"
+                                  : "Private Snippet"}{" "}
+                                · Score {s.trust_card?.total_score ?? 0}/100
+                              </div>
+                              <div className="mt-0.5 text-sm font-semibold text-white">
+                                {s.problem_title}
+                              </div>
+                              <div className="mt-0.5 text-xs text-slate-400">
+                                Language: {s.language || "code"} · Camera-free walkthrough
+                              </div>
+                            </div>
+                            <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
+                          </Link>
+                        ))}
                       </div>
-                      <div className="mt-0.5 text-xs text-slate-400">
-                        Public {s.public_passed}/{s.public_total} · Hidden{" "}
-                        {s.hidden_passed}/{s.hidden_total}
-                      </div>
-                    </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
-                  </Link>
-                );
-              })}
-            </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           )}
         </section>
 
