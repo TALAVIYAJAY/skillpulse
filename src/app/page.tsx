@@ -427,7 +427,8 @@ export default function HomePage() {
                           Assessment Progress
                         </span>
                         <span className="font-mono text-sky-300">
-                          {passRate}% PASS ({passCount}/{liveAssessments.length})
+                          {passCount} passed of {liveAssessments.length}{" "}
+                          {liveAssessments.length === 1 ? "attempt" : "attempts"} ({passRate}%)
                         </span>
                       </div>
                       {liveAssessments.length === 0 ? (
@@ -468,7 +469,8 @@ export default function HomePage() {
                           PR Walkthrough Progress
                         </span>
                         <span className="font-mono text-emerald-300">
-                          Avg {avgWalk}/100 ({walkthroughs.length})
+                          Avg {avgWalk}/100 · {walkthroughs.length}{" "}
+                          {walkthroughs.length === 1 ? "walkthrough" : "walkthroughs"}
                         </span>
                       </div>
                       {walkthroughs.length === 0 ? (
