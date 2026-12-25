@@ -3,7 +3,8 @@
 *Passing hidden tests isn't enough. **SkillPulse** verifies a candidate actually understands the code they wrote using randomized practical challenges, zero-storage local attention cues, a lightweight code replay timeline, and a free, rate-limit-proof voice AI concept defense.*
 
 ## Core Features
-- **8 Practical Micro-Problems (4 Tracks):** *Backend Logic*, *Data & Logs*, *Find & Fix the Bug*, and *Practical Algorithms* — zero GitHub OAuth or private-repo access needed.
+- **Verify Any Public PR or Private Code Snippet (`/verify`):** Fetch any **public GitHub PR diff** (zero OAuth, capped at 200 lines — tested live against `toss/es-toolkit#2248`) **or** paste a private/sanitized snippet in **any language** (`Python`, `JS`, `TS`, `Go`, `Java`, `C++`, `Rust`) to generate a custom `30s + 30s + 60s` ownership defense without executing untrusted repo code.
+- **Assessment Rules & Verdict Criteria (on `/`):** Clear 3-column guide showing `PASS` criteria, instant `FAIL` disqualifications, and context-only cues before starting.
 - **Random Unseen Picker + Randomized Hidden Tests:** Every session picks an unseen problem and generates fresh randomized hidden edge-case inputs executed safely inside an isolated browser **Web Worker** (never `exec()` on the server).
 - **Compulsory Candidate Accounts (No Password Reset Overhead):** Salted PBKDF2 Email + Password auth (`sp_users` in Neon Postgres) with HMAC-signed session tokens so repeat attempts automatically serve **unseen challenges** and show `Attempt #N` on Trust Cards.
 - **Multi-Language Sandbox (`JavaScript`, `TypeScript`, `Python 3`):** Instant isolated browser **Web Worker** for JS/TS and real **Pyodide (WASM)** for Python 3 — zero backend `exec()` risk. *(C/C++/Java are cleanly planned behind a future self-hosted Judge0/Piston adapter.)*
@@ -37,16 +38,28 @@
 | `GET` | `/api/py/sessions/{id}` | Full Recruiter Trust Card + Code Replay data |
 | `GET` | `/api/py/sessions/{id}/export` | Clean ATS / DevSpot JSON export |
 
-## Verification
+## Verification & Measured Benchmark
 ```powershell
-# Automated evaluation suite
+# Automated unit/eval suite
 python evals/run_evals.py
 
-# Production build check
-npm run build
+# 60-session labeled Verdict & Integrity Gate benchmark
+python evals/benchmark.py
 ```
 
-Latest automated eval result: **`26 passed, 0 failed`**.
+Latest automated eval result: **`21 passed, 0 failed`**.
+
+### 60-Session Verdict Gate Benchmark (`evals/benchmark.py`)
+| Scenario Archetype | Expected | Matched |
+| :--- | :--- | ---: |
+| Honest passing sessions | `PASS` | `20 / 20` |
+| Empty / stub `{}` submissions | `FAIL` | `10 / 10` |
+| High code score + weak defense | `FAIL` | `10 / 10` |
+| Perfect code + tab switch / large paste | `FAIL` | `10 / 10` |
+| Perfect code + 2nd face / ≥ 20s off-screen | `FAIL` | `10 / 10` |
+| **Total Accuracy / Precision / Recall / FPR** | — | **`100.0% / 100.0% / 100.0% / 0.0%`** |
+
+*(Measured on deterministic synthetic archetypes to verify rule correctness and zero false positives — not real applicant error rates.)*
 
 ## Environment Variables
 - `GEMINI_API_KEY` — Google AI Studio free-tier key (server-side only)

@@ -21,6 +21,7 @@ if _API_DIR not in sys.path:
 import auth  # noqa: E402
 import db  # noqa: E402
 import gemini_client  # noqa: E402
+import pr_verifier  # noqa: E402
 import problems  # noqa: E402
 import scoring  # noqa: E402
 
@@ -78,6 +79,19 @@ class TtsRequest(BaseModel):
 class SttRequest(BaseModel):
     audio_base64: str
     mime_type: str = "audio/webm"
+
+
+class FetchPrRequest(BaseModel):
+    url: str
+
+
+class StartVerifyRequest(BaseModel):
+    title: str
+    code: str
+    language: str = "code"
+    source_type: str = "snippet"  # "pr" or "snippet"
+    source_url: Optional[str] = None
+    cues: Dict[str, Any] = Field(default_factory=dict)
 
 
 _COOKIE_NAME = "sp_session"
@@ -432,6 +446,95 @@ def text_to_speech(req: TtsRequest):
 @app.post("/api/py/stt")
 def speech_to_text(req: SttRequest):
     return gemini_client.transcribe_audio_base64(req.audio_base64, req.mime_type)
+
+
+@app.post("/api/py/verify/fetch-pr")
+def verify_fetch_pr(req: FetchPrRequest):
+    """Fetch a public GitHub PR diff (capped to 200 lines, zero OAuth required)."""
+    try:
+        return pr_verifier.fetch_github_pr(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/py/verify/start")
+def verify_start_session(
+    req: StartVerifyRequest,
+    authorization: Optional[str] = Header(default=None),
+    sp_session: Optional[str] = Cookie(default=None),
+):
+    """Create a Proof-of-Work defense session for ANY public PR diff or private code snippet."""
+    user = _require_user(authorization, sp_session)
+    code = (req.code or "").strip()
+    if len(code) < 20:
+        raise HTTPException(status_code=400, detail="Please provide at least 20 characters of code or diff.")
+
+    history = db.get_user_history(user["email"])
+    attempt_number = int(history.get("attempt_count", 0)) + 1
+    session_id = uuid.uuid4().hex[:12]
+    clean_title = (req.title or "Custom Code Verification").strip()[:100]
+
+    defense_plan = pr_verifier.generate_code_defense_plan(
+        title=clean_title,
+        code=code,
+        language=req.language or "code",
+        cues=req.cues,
+    )
+
+    concept_checks = [
+        {"concept": q.get("concept", "Core Logic"), "status": "unverified", "score": 0}
+        for q in defense_plan.get("questions", [])
+    ]
+
+    initial_trust = scoring.compute_trust_card(
+        public_passed=0,
+        public_total=0,
+        hidden_passed=0,
+        hidden_total=0,
+        cues=req.cues,
+        concept_checks=concept_checks,
+        submitted_code=code,
+    )
+
+    record = {
+        "id": session_id,
+        "candidate_label": (user.get("name") or user["email"]).strip()[:60],
+        "user_email": user["email"],
+        "attempt_number": attempt_number,
+        "problem_id": f"custom-{req.source_type}",
+        "problem_title": clean_title,
+        "track": "Public PR Defense" if req.source_type == "pr" else "Own Code Defense",
+        "language": req.language or "code",
+        "code": code[:12000],
+        "public_passed": 0,
+        "public_total": 0,
+        "hidden_passed": 0,
+        "hidden_total": 0,
+        "cues": req.cues,
+        "timeline": [
+            {
+                "t": 0,
+                "event": "session_started",
+                "note": f"Loaded {req.source_type.upper()}: {clean_title}",
+                "code": code[:12000],
+            }
+        ],
+        "defense_plan": defense_plan,
+        "qa_transcript": [],
+        "concept_checks": concept_checks,
+        "trust_card": initial_trust,
+        "is_demo": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    saved = db.save_session(record)
+    return {
+        "session_id": saved["id"],
+        "defense_plan": defense_plan,
+        "concept_checks": concept_checks,
+        "trust_card": initial_trust,
+    }
 
 
 @app.get("/api/py/sessions")

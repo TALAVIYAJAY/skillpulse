@@ -44,12 +44,21 @@ def compute_trust_card(
     """Compute a 0-100 score + hard PASS/FAIL verdict based on score AND integrity."""
     trivial_code = _is_trivial_code(submitted_code) if submitted_code != "" else False
 
-    # 1. Code correctness (35 pts)
-    pub_ratio = (public_passed / public_total) if public_total > 0 else 0.0
-    hid_ratio = (hidden_passed / hidden_total) if hidden_total > 0 else 0.0
-    correctness_score = 0 if trivial_code else round((pub_ratio * 10) + (hid_ratio * 25))
+    # 1. Code correctness (35 pts) — or scaled Defense-only (80 pts) in PR/Snippet review mode
+    is_review_mode = public_total == 0 and hidden_total == 0
+    if is_review_mode:
+        correctness_score = 0
+        correctness_max = 0
+        defense_max = 80
+        hid_ratio = 1.0 if not trivial_code else 0.0
+    else:
+        pub_ratio = (public_passed / public_total) if public_total > 0 else 0.0
+        hid_ratio = (hidden_passed / hidden_total) if hidden_total > 0 else 0.0
+        correctness_score = 0 if trivial_code else round((pub_ratio * 10) + (hid_ratio * 25))
+        correctness_max = 35
+        defense_max = 45
 
-    # 2. Concept defense mastery (45 pts) — unverified strictly earns 0 pts.
+    # 2. Concept defense mastery — unverified strictly earns 0 pts.
     status_points = {
         "verified": 1.0,
         "needs_clarity": 0.5,
@@ -62,7 +71,7 @@ def compute_trust_card(
         ) / len(concept_checks)
     else:
         avg_mastery = 0.0
-    defense_score = round(avg_mastery * 45)
+    defense_score = round(avg_mastery * defense_max)
 
     # 3. Session integrity signals (20 pts)
     tab_switches = int(cues.get("tab_switches", 0) or 0)
@@ -72,7 +81,7 @@ def compute_trust_card(
     second_face_events = int(cues.get("second_face_events", 0) or 0)
     head_turn_spikes = int(cues.get("head_turn_spikes", 0) or 0)
 
-    if trivial_code or hidden_passed == 0:
+    if trivial_code or (not is_review_mode and hidden_passed == 0):
         integrity_score = 0
     else:
         integrity_score = 20
@@ -98,7 +107,11 @@ def compute_trust_card(
 
     ai_flagged = bool((integrity_review or {}).get("cheating_detected", False))
     cheating_flagged = bool(hard_flags) or ai_flagged
-    score_passed = (total_score >= MIN_PASS_SCORE) and (not trivial_code) and (hidden_passed > 0)
+    score_passed = (
+        (total_score >= MIN_PASS_SCORE)
+        and (not trivial_code)
+        and (is_review_mode or hidden_passed > 0)
+    )
     integrity_passed = not cheating_flagged
 
     # Final hard PASS / FAIL verdict
@@ -143,6 +156,8 @@ def compute_trust_card(
     reasons: List[str] = []
     if trivial_code:
         reasons.append("Submission contained minimal or empty code — no correctness or signal credit awarded.")
+    elif is_review_mode:
+        reasons.append("PR / Code Snippet ownership review mode (diff inspected directly, no untrusted code executed).")
     elif hid_ratio == 1.0:
         reasons.append(f"Passed all {hidden_total} randomized hidden edge-case tests.")
     else:
@@ -191,9 +206,9 @@ def compute_trust_card(
         "level_code": level_code,
         "breakdown": {
             "correctness": correctness_score,
-            "correctness_max": 35,
+            "correctness_max": correctness_max,
             "defense_mastery": defense_score,
-            "defense_max": 45,
+            "defense_max": defense_max,
             "session_signals": integrity_score,
             "signals_max": 20,
         },

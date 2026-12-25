@@ -232,7 +232,9 @@ export default function ReportPage() {
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     className={`h-full rounded-full ${bar.color}`}
-                    style={{ width: `${Math.round((bar.val / bar.max) * 100)}%` }}
+                    style={{
+                      width: `${bar.max > 0 ? Math.round((bar.val / bar.max) * 100) : 0}%`,
+                    }}
                   />
                 </div>
               </div>

@@ -227,6 +227,12 @@ export default function HomePage() {
               Start Live Assessment
               <ArrowRight className="h-4 w-4" />
             </Link>
+            <Link
+              href="/verify"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-medium text-slate-200 transition hover:border-sky-500/50 hover:bg-slate-800"
+            >
+              Verify Your Own PR / Code
+            </Link>
           </div>
         </header>
 
