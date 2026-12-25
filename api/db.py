@@ -478,14 +478,6 @@ def ensure_schema() -> None:
                 );
                 """
             )
-            # Clean up old pre-Two-Sum tests for talaviyajay10@gmail.com as requested.
-            cur.execute(
-                """
-                DELETE FROM sp_sessions
-                WHERE LOWER(user_email) = 'talaviyajay10@gmail.com'
-                  AND problem_id <> 'two-sum';
-                """
-            )
             for rec in _seed_demo_records():
                 cur.execute(
                     """
